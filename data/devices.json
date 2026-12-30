@@ -1,0 +1,26 @@
+{
+  "bicycle": {
+    "scene": "res://scenes/devices/bicycle.tscn",
+    "max_tris": 5000
+  },
+  "turbine": {
+    "scene": "res://scenes/devices/turbine.tscn",
+    "max_tris": 2500
+  },
+  "solar_panel": {
+    "scene": "res://scenes/devices/solar_panel.tscn",
+    "max_tris": 600
+  },
+  "battery": {
+    "scene": "res://scenes/devices/battery.tscn",
+    "max_tris": 600
+  },
+  "pole": {
+    "scene": "res://scenes/devices/pole.tscn",
+    "max_tris": 250
+  },
+  "cabin": {
+    "scene": "res://scenes/devices/cabin.tscn",
+    "max_tris": 8000
+  }
+}
