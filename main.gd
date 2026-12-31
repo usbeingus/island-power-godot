@@ -28,10 +28,22 @@ var next_id = 0
 var live = {-1: true}
 var mode = "walk" # walk, place, cable, phone
 var tab = "shop"
+var quality: Node
+var gfx = 1
+var sound = true
+var speaker: AudioStreamPlayer
+var tool_hand: Node3D
+var history = []
+var tick = 0.0
+var earned = 0.0
+var pop_t = 0.0
+var confirm_reset = false
+var bob = 0.0
 var sel = ""
 var placing = ""
 var ghost: MeshInstance3D
 var first = -3
+var unfirst = -3
 var aim = -3
 var cable_root: Node3D
 var yaw = 0.0
@@ -49,12 +61,44 @@ var board: Label3D
 var buttons = {}
 var save_t = 0.0
 
+var mats = {}
+var blocks = [] # [x, z, radius] solid outcrops
+
+## Photo textures are downloaded by the build into res://assets. Falls back if missing.
+func photo(n: String, fallback: Texture2D = null) -> Texture2D:
+	var path = "res://assets/%s.jpg" % n
+	return load(path) if ResourceLoader.exists(path) else fallback
+
+func apply_photo(m: StandardMaterial3D, n: String, tint: Color, size: float) -> void:
+	var t = photo(n + "_color")
+	if t == null:
+		return
+	m.albedo_texture = t
+	m.albedo_color = tint
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = true
+	m.uv1_scale = Vector3.ONE / size
+	var nm = photo(n + "_normal")
+	if nm:
+		m.normal_enabled = true
+		m.normal_texture = nm
+
 func mat(c: Color, rough = 0.8, metal = 0.0) -> StandardMaterial3D:
-	var m = StandardMaterial3D.new()
-	m.albedo_color = c
-	m.roughness = rough
-	m.metallic = metal
-	return m
+	var key = "%s %s %s" % [c.to_html(), rough, metal]
+	if not mats.has(key):
+		var m = StandardMaterial3D.new()
+		m.albedo_color = c
+		m.roughness = rough
+		m.metallic = metal
+		var hex = c.to_html(false)
+		if hex in ["5d5a55", "46433f", "6e675c", "8c8478"]:
+			apply_photo(m, "rock", c.lightened(0.45), 2.5)
+		elif hex in ["7a5a38", "5a4330", "4e3524", "8a5f3a", "5a3b26", "6b4a30", "8a7760"]:
+			apply_photo(m, "wood", c.lightened(0.4), 1.5)
+		elif hex == "7a2a24":
+			apply_photo(m, "wood", Color("c2463c"), 2.0)
+		mats[key] = m
+	return mats[key]
 
 func shader(path: String, params = {}) -> ShaderMaterial:
 	var m = ShaderMaterial.new()
@@ -109,6 +153,7 @@ func _ready() -> void:
 		spawn(it)
 	redraw()
 	build_hud()
+	extras()
 	if DisplayServer.get_name() == "headless":
 		selftest.call_deferred()
 
@@ -158,17 +203,34 @@ func build_world() -> void:
 				st.set_color(Color(clampf(0.5 + patch.get_noise_2d(p.x, p.y), 0, 1), 0, 0))
 				st.set_normal(Vector3.UP)
 				st.add_vertex(Vector3(p.x, 0, p.y))
-	mesh(st.commit(), shader("res://shaders/terrain.gdshader", {
-		"soil": noise(Color("2b1d14"), Color("5a3f2b"), 0.05),
-		"grass": noise(Color("27401a"), Color("5c7a2c"), 0.08),
-		"noise": noise(blank, Color.WHITE)}), Vector3.ZERO)
-	var beach = CylinderMesh.new()
-	beach.top_radius = 57
-	beach.bottom_radius = 62
-	beach.height = 1.5
-	mesh(beach, mat(Color("8a7656")), Vector3(0, -0.8, 0))
+	var ground = Shader.new()
+	ground.code = """shader_type spatial;
+uniform sampler2D soil : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D grass : source_color, repeat_enable, filter_linear_mipmap_anisotropic;
+uniform sampler2D soil_n : hint_normal, repeat_enable;
+uniform sampler2D grass_n : hint_normal, repeat_enable;
+uniform sampler2D noise : repeat_enable;
+varying vec3 wp;
+void vertex() { wp = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; TANGENT = vec3(1.0, 0.0, 0.0); BINORMAL = vec3(0.0, 0.0, 1.0); }
+void fragment() {
+	float n = texture(noise, wp.xz * 0.03).r;
+	float g = smoothstep(0.35, 0.65, COLOR.r + (n - 0.5) * 0.7);
+	vec2 uv = wp.xz * 0.3;
+	vec3 col = mix(texture(soil, uv).rgb, texture(grass, uv).rgb, g);
+	ALBEDO = col * (0.75 + texture(noise, wp.xz * 0.011).r * 0.5);
+	NORMAL_MAP = mix(texture(soil_n, uv).rgb, texture(grass_n, uv).rgb, g);
+	ROUGHNESS = 0.93;
+}"""
+	var gm = ShaderMaterial.new()
+	gm.shader = ground
+	gm.set_shader_parameter("soil", photo("soil_color", noise(Color("2b1d14"), Color("5a3f2b"), 0.05)))
+	gm.set_shader_parameter("grass", photo("grass_color", noise(Color("27401a"), Color("5c7a2c"), 0.08)))
+	gm.set_shader_parameter("soil_n", photo("soil_normal"))
+	gm.set_shader_parameter("grass_n", photo("grass_normal"))
+	gm.set_shader_parameter("noise", noise(blank, Color.WHITE))
+	mesh(st.commit(), gm, Vector3.ZERO)
 	var ocean = mesh(PlaneMesh.new(), shader("res://shaders/ocean.gdshader", {
-		"noise": noise(blank, Color.WHITE), "wave_normal": noise(blank, Color.WHITE, 0.03, true)}), Vector3(0, -0.5, 0))
+		"noise": noise(blank, Color.WHITE), "wave_normal": noise(blank, Color.WHITE, 0.03, true), "shore_radius": 58.5}), Vector3(0, -0.5, 0))
 	var foliage = shader("res://shaders/foliage.gdshader")
 	for x in range(-48, 49, 16):
 		for z in range(-48, 49, 16):
@@ -182,6 +244,7 @@ func build_world() -> void:
 	q.world_env = we
 	q.ocean = ocean
 	add_child(q)
+	quality = q
 
 	for w in WALLS:
 		box(Vector3(w[2] * 2, 3, w[3] * 2), Color("7a2a24"), Vector3(w[0], 1.5, w[1]))
@@ -207,117 +270,233 @@ func build_world() -> void:
 	board.rotation.y = PI / 2
 	board.pixel_size = 0.006
 	add_child(board)
-	# bicycle generator
-	for dx in [-0.6, 0.6]:
-		var wheel = TorusMesh.new()
-		wheel.inner_radius = 0.38
-		wheel.outer_radius = 0.45
-		mesh(wheel, mat(Color("151515")), Vector3(dx, 0.5, 4)).rotation.x = PI / 2
-	box(Vector3(1.2, 0.07, 0.07), Color("c9a227"), Vector3(0, 0.75, 4))
-	box(Vector3(0.07, 0.6, 0.07), Color("c9a227"), Vector3(-0.2, 0.85, 4))
-	box(Vector3(0.35, 0.08, 0.15), Color("151515"), Vector3(-0.2, 1.17, 4))
-	box(Vector3(0.07, 0.6, 0.5), Color("c9a227"), Vector3(0.6, 0.85, 4))
-	# rocks and city
-	for i in 24:
-		var a = i * 2.4
-		var r = 30.0 + (i * 7) % 24
-		var rock = SphereMesh.new()
-		rock.radial_segments = 7
-		rock.rings = 4
-		mesh(rock, mat(Color("3b3836"), 0.95), Vector3(cos(a) * r, 0.2, sin(a) * r)).scale = Vector3(1 + i % 3, 0.8 + i % 4 * 0.4, 1 + i % 2)
+	bicycle()
+	# city skyline
 	for i in 26:
 		var h = 10.0 + (i * 17) % 30
 		var tower = box(Vector3(6, h, 6), Color("5b7488"), Vector3(-90 + i * 7, h / 2 - 1, -170 - i % 3 * 9))
 		tower.material_override.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+func beam(a: Vector3, b: Vector3, r: float, c: Color, parent: Node3D) -> void:
+	var m = CylinderMesh.new()
+	m.top_radius = r
+	m.bottom_radius = r
+	m.height = a.distance_to(b)
+	m.radial_segments = 6
+	m.rings = 1
+	var n = mesh(m, mat(c, 0.45, 0.6), (a + b) / 2, parent)
+	var d = (b - a).normalized()
+	if absf(d.y) < 0.999:
+		n.basis = Basis(Quaternion(Vector3.UP, d))
+
+## Merge a node's plain parts into one mesh per material, to keep draw calls low.
+func bake(node: Node3D) -> void:
+	var groups = {}
+	for c in node.get_children():
+		if c is MeshInstance3D and c.get_child_count() == 0 and c.material_override is StandardMaterial3D:
+			var m = c.material_override
+			if not groups.has(m):
+				groups[m] = SurfaceTool.new()
+			groups[m].append_from(c.mesh, 0, c.transform)
+			node.remove_child(c)
+			c.queue_free()
+	for m in groups:
+		mesh(groups[m].commit(), m, Vector3.ZERO, node)
+
+func blade(length: float) -> ArrayMesh:
+	var st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rows = [[0.0, -0.12, 0.12, 0.0], [0.18, -0.16, 0.42, 0.05], [0.55, -0.12, 0.24, 0.02], [1.0, -0.03, 0.05, 0.0]]
+	for i in 3:
+		var a = rows[i]
+		var b = rows[i + 1]
+		var p = [Vector3(a[1], a[0] * length, a[3]), Vector3(a[2], a[0] * length, -a[3]), Vector3(b[1], b[0] * length, b[3]), Vector3(b[2], b[0] * length, -b[3])]
+		for k in [0, 2, 1, 1, 2, 3]:
+			st.add_vertex(p[k])
+	st.generate_normals()
+	return st.commit()
+
+func turbine(root: Node3D, big: bool) -> Node3D:
+	var white = Color("e8ecee")
+	var h = 15.0 if big else 8.0
+	var tower = cyl(0.55 if big else 0.25, h, white, Vector3(0, h / 2, 0), root)
+	tower.mesh.top_radius = 0.28 if big else 0.12
+	cyl(1.3 if big else 0.6, 0.3, Color("8b8f8c"), Vector3(0, 0.15, 0), root)
+	var s = 1.6 if big else 0.8
+	box(Vector3(0.8, 0.8, 1.9) * s, white, Vector3(0, h + 0.2, -0.2), root)
+	box(Vector3(0.82, 0.12, 1.2) * s, Color("c0392b"), Vector3(0, h + 0.2, -0.3), root)
+	beam(Vector3(0, h + 0.4, -s), Vector3(0, h + 1.4, -s), 0.03, Color("555555"), root)
+	if big:
+		box(Vector3(0.5, 1.2, 0.1), Color("3c4a52"), Vector3(0, 0.9, 0.55), root)
+		cyl(0.9, 0.1, Color("6d747a"), Vector3(0, h - 1.2, 0), root)
+		for i in 8:
+			var d = Vector3(cos(i * PI / 4), 0, sin(i * PI / 4)) * 0.85
+			beam(d + Vector3(0, h - 1.2, 0), d + Vector3(0, h - 0.5, 0), 0.025, Color("6d747a"), root)
+	else:
+		for i in 3:
+			var d = Vector3(cos(i * TAU / 3), 0, sin(i * TAU / 3)) * 2.2
+			beam(d, Vector3(0, h * 0.6, 0), 0.015, Color("777777"), root)
+	var rotor = Node3D.new()
+	rotor.position = Vector3(0, h + 0.2, 0.95 * s)
+	root.add_child(rotor)
+	var hub = SphereMesh.new()
+	hub.radius = 0.32 * s
+	hub.height = 0.95 * s
+	mesh(hub, mat(white, 0.35, 0.3), Vector3.ZERO, rotor).rotation.x = PI / 2
+	var m = mat(Color("f7f9fa"), 0.35, 0.2)
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	for i in 3:
+		var n = mesh(blade(7.0 if big else 3.2), m, Vector3.ZERO, rotor)
+		n.rotation.z = i * TAU / 3
+	bake(rotor)
+	return rotor
 
 func spawn(it: Dictionary) -> void:
 	var root = Node3D.new()
 	root.position = Vector3(it.x, 0, it.z)
 	add_child(root)
 	var data = {"root": root}
-	var dark = Color("20252b")
-	var steel = Color("b9c0c5")
+	var dark = Color("23292f")
+	var steel = Color("aeb6bc")
+	var wood = Color("5a4330")
 	if it.k.ends_with("pole"):
-		cyl(0.1, 3.0, Color("5a4330"), Vector3(0, 1.5, 0), root)
-		var arms = [-0.55, 0.0, 0.55] if it.k == "bigpole" else [0.0]
+		var p = cyl(0.14, 3.2, wood, Vector3(0, 1.6, 0), root)
+		p.mesh.top_radius = 0.09
+		var arms = [-0.65, 0.0, 0.65] if it.k == "bigpole" else [0.0]
 		if it.k == "bigpole":
-			box(Vector3(1.4, 0.12, 0.12), Color("5a4330"), Vector3(0, 2.85, 0), root)
+			box(Vector3(1.6, 0.12, 0.14), wood, Vector3(0, 2.85, 0), root)
+			for x in [-0.55, 0.55]:
+				beam(Vector3(x, 2.82, 0), Vector3(0, 2.3, 0), 0.025, steel, root)
+			box(Vector3(0.3, 0.45, 0.22), Color("7d868c"), Vector3(0, 1.7, 0.18), root)
 		for x in arms:
-			cyl(0.07, 0.22, Color("9fd8e0"), Vector3(x, 3.05, 0), root)
+			for j in 3:
+				cyl(0.09 - j * 0.015, 0.05, Color("7fc4cc"), Vector3(x, 2.96 + j * 0.07, 0), root)
 	elif it.k == "solar":
-		cyl(0.07, 1.2, Color("777777"), Vector3(0, 0.6, 0), root)
+		cyl(0.3, 0.12, Color("8b8f8c"), Vector3(0, 0.06, 0), root)
+		beam(Vector3.ZERO, Vector3(0, 1.3, 0), 0.08, steel, root)
+		beam(Vector3(0, 0.7, 0), Vector3(0, 1.1, -0.5), 0.035, steel, root)
 		var p = PlaneMesh.new()
-		p.size = Vector2(3, 2)
-		var cells = noise(Color("0b1838"), Color("14306b"), 0.2)
-		data.panel = mesh(p, shader("res://shaders/solar_glass.gdshader", {"cells": cells, "noise": noise(Color.BLACK, Color.WHITE)}), Vector3(0, 1.3, 0), root)
-		data.panel.rotation.x = 0.5
-		for i in 5:
-			box(Vector3(0.03, 0.02, 2), steel, Vector3(-1.5 + i * 0.75, 0.01, 0), data.panel)
+		p.size = Vector2(3.2, 2.1)
+		var cells = noise(Color("0a1634"), Color("17347a"), 0.2)
+		data.panel = mesh(p, shader("res://shaders/solar_glass.gdshader", {"cells": cells, "noise": noise(Color.BLACK, Color.WHITE)}), Vector3(0, 1.4, 0), root)
+		data.panel.rotation.x = 0.55
+		for i in 7:
+			box(Vector3(0.05 if i % 6 == 0 else 0.018, 0.03, 2.14), steel, Vector3(-1.6 + i * 3.2 / 6, 0.01, 0), data.panel)
+		for i in 4:
+			box(Vector3(3.24, 0.03, 0.05 if i % 3 == 0 else 0.018), steel, Vector3(0, 0.01, -1.05 + i * 0.7), data.panel)
+		box(Vector3(3.2, 0.06, 2.1), dark, Vector3(0, -0.04, 0), data.panel)
+		bake(data.panel)
 		Wash.set_dirt(data.panel, it.dirt)
 	elif it.k.ends_with("turbine"):
-		if it.k == "bigturbine":
-			root.scale = Vector3.ONE * 1.7
-		var tower = cyl(0.3, 9.0, Color("e8ecee"), Vector3(0, 4.5, 0), root)
-		tower.mesh.top_radius = 0.14
-		cyl(0.6, 0.3, Color("777d80"), Vector3(0, 0.15, 0), root)
-		box(Vector3(0.55, 0.55, 1.3), Color("dfe4e7"), Vector3(0, 9, 0), root)
-		var rotor = Node3D.new()
-		rotor.position = Vector3(0, 9, 0.8)
-		root.add_child(rotor)
-		var hub = SphereMesh.new()
-		hub.radius = 0.28
-		hub.height = 0.56
-		mesh(hub, mat(steel, 0.35, 0.8), Vector3.ZERO, rotor)
-		for i in 3:
-			var arm = Node3D.new()
-			arm.rotation.z = i * TAU / 3
-			rotor.add_child(arm)
-			box(Vector3(0.42, 1.8, 0.09), Color("f4f6f7"), Vector3(0, 1.1, 0), arm)
-			box(Vector3(0.26, 1.5, 0.07), Color("f4f6f7"), Vector3(-0.05, 2.7, 0), arm)
-			box(Vector3(0.14, 0.9, 0.05), Color("d8342c"), Vector3(-0.08, 3.85, 0), arm)
-		data.rotor = rotor
+		data.rotor = turbine(root, it.k == "bigturbine")
+	elif it.k.ends_with("battery") and ResourceLoader.exists("res://models/%s.glb" % it.k):
+		root.add_child(load("res://models/%s.glb" % it.k).instantiate())
+		var l = Label3D.new()
+		l.position = Vector3(0, 1.45 if it.k == "bigbattery" else 0.9, 0.56)
+		l.pixel_size = 0.004
+		root.add_child(l)
+		data.label = l
 	elif it.k.ends_with("battery"):
 		var big = it.k == "bigbattery"
-		var w = 2.8 if big else 1.0
-		box(Vector3(w + 0.2, 0.15, 1.1), Color("55585c"), Vector3(0, 0.08, 0), root)
-		box(Vector3(w, 1.6, 0.9), Color("dfe3e6") if big else dark, Vector3(0, 0.95, 0), root)
-		box(Vector3(w + 0.06, 0.12, 0.96), steel, Vector3(0, 1.8, 0), root)
-		for i in (7 if big else 3):
-			box(Vector3(0.05, 1.3, 0.04), Color("55585c"), Vector3(-w * 0.42 + i * w * 0.84 / (6 if big else 2), 0.9, -0.46), root)
-		box(Vector3(0.7, 0.55, 0.03), Color("0c1418"), Vector3(0, 1.2, 0.46), root)
+		var w = 3.2 if big else 0.9
+		var h = 2.0 if big else 1.35
+		var body = Color("d9dee2") if big else dark
+		box(Vector3(w + 0.3, 0.18, 1.3), Color("8b8f8c"), Vector3(0, 0.09, 0), root)
+		box(Vector3(w, h, 0.95), body, Vector3(0, 0.18 + h / 2, 0), root)
+		box(Vector3(w + 0.1, 0.1, 1.05), steel, Vector3(0, 0.23 + h, 0), root)
+		var doors = 3 if big else 1
+		for i in doors:
+			var x = (i - (doors - 1) / 2.0) * w / doors
+			box(Vector3(w / doors - 0.08, h - 0.16, 0.03), body.darkened(0.12), Vector3(x, 0.18 + h / 2, 0.485), root)
+			box(Vector3(0.04, 0.3, 0.05), steel, Vector3(x + w / doors * 0.35, 0.8, 0.52), root)
+			for j in 5:
+				box(Vector3(w / doors * 0.6, 0.025, 0.02), dark.darkened(0.4), Vector3(x, 0.4 + j * 0.07, 0.505), root)
+		if big:
+			for i in 3:
+				cyl(0.33, 0.08, dark, Vector3((i - 1) * 1.0, h + 0.32, 0), root)
+				box(Vector3(0.55, 0.02, 0.05), steel, Vector3((i - 1) * 1.0, h + 0.37, 0), root)
+			for i in 14:
+				box(Vector3(0.06, h - 0.2, 0.03), body.darkened(0.2), Vector3(-1.45 + i * 0.22, 0.18 + h / 2, -0.49), root)
+		else:
+			for x in [-0.22, 0.22]:
+				cyl(0.07, 0.2, Color("c0392b") if x > 0 else Color("111111"), Vector3(x, h + 0.36, 0), root)
 		for i in 4:
-			box(Vector3(0.1, 0.1, 0.03), Color("2fd08a"), Vector3(-0.22 + i * 0.15, 0.78, 0.47), root)
-		for x in [-0.25, 0.25]:
-			cyl(0.07, 0.2, Color("c0392b") if x > 0 else Color("111111"), Vector3(x, 1.95, 0), root)
+			box(Vector3(0.09, 0.06, 0.02), Color("2fd08a"), Vector3(-0.2 + i * 0.13, h - 0.25, 0.51), root)
 		var l = Label3D.new()
-		l.position = Vector3(0, 1.2, 0.49)
-		l.pixel_size = 0.005
+		l.position = Vector3(0, h, 0.53)
+		l.pixel_size = 0.004
 		root.add_child(l)
 		data.label = l
 	elif it.k == "generator":
-		box(Vector3(1.6, 0.12, 0.9), dark, Vector3(0, 0.25, 0), root)
-		box(Vector3(0.8, 0.6, 0.6), Color("555b60"), Vector3(-0.3, 0.62, 0), root)
-		box(Vector3(0.6, 0.45, 0.65), Color("e0a126"), Vector3(0.45, 0.55, 0), root)
-		box(Vector3(1.3, 0.28, 0.6), Color("b8332a"), Vector3(0, 1.1, 0), root)
-		cyl(0.07, 0.7, Color("333333"), Vector3(-0.75, 1.0, -0.2), root)
-		for x in [-0.7, 0.7]:
-			for z in [-0.4, 0.4]:
-				cyl(0.14, 0.08, Color("111111"), Vector3(x, 0.14, z), root).rotation.x = PI / 2
+		var red = Color("b8332a")
+		for z in [-0.45, 0.45]:
+			for x in [-0.85, 0.85]:
+				beam(Vector3(x, 0.15, z), Vector3(x, 1.25, z), 0.04, dark, root)
+			for y in [0.25, 1.25]:
+				beam(Vector3(-0.85, y, z), Vector3(0.85, y, z), 0.04, dark, root)
+		box(Vector3(0.7, 0.55, 0.6), Color("4d5358"), Vector3(-0.35, 0.6, 0), root)
+		for i in 6:
+			box(Vector3(0.76, 0.02, 0.66), steel, Vector3(-0.35, 0.45 + i * 0.07, 0), root)
+		cyl(0.3, 0.55, Color("e0a126"), Vector3(0.45, 0.6, 0), root).rotation.z = PI / 2
+		box(Vector3(1.4, 0.32, 0.7), red, Vector3(0, 1.08, 0), root)
+		cyl(0.09, 0.08, dark, Vector3(0.3, 1.28, 0), root)
+		box(Vector3(0.4, 0.3, 0.04), steel, Vector3(0.45, 0.6, 0.45), root)
+		beam(Vector3(-0.75, 0.6, -0.2), Vector3(-1.1, 1.5, -0.2), 0.07, dark, root)
+		for x in [-0.6, 0.6]:
+			cyl(0.16, 1.1, Color("111111"), Vector3(x, 0.16, 0), root).rotation.x = PI / 2
 	else:
 		root.position.y = -0.3
-		for z in [-0.8, 0.8]:
-			cyl(0.25, 2.4, Color("e0a126"), Vector3(0, 0, z), root).rotation.z = PI / 2
-		box(Vector3(1.0, 0.7, 1.2), Color("2e6f8e"), Vector3(-0.5, 0.55, 0), root)
+		for z in [-0.9, 0.9]:
+			cyl(0.28, 2.6, Color("e0a126"), Vector3(0, 0, z), root).rotation.z = PI / 2
+			for x in [-1.3, 1.3]:
+				var cap = SphereMesh.new()
+				cap.radius = 0.28
+				cap.height = 0.56
+				mesh(cap, mat(Color("b8332a")), Vector3(x, 0, z), root)
+		for x in [-0.8, 0.0]:
+			beam(Vector3(x, 0.25, -0.9), Vector3(x, 0.25, 0.9), 0.06, steel, root)
+		box(Vector3(1.0, 0.65, 1.1), Color("2e6f8e"), Vector3(-0.6, 0.6, 0), root)
+		box(Vector3(1.15, 0.1, 1.25), steel, Vector3(-0.6, 0.98, 0), root)
 		var wheel = Node3D.new()
-		wheel.position = Vector3(0.7, 0.2, 0)
+		wheel.position = Vector3(0.7, 0.25, 0)
 		root.add_child(wheel)
-		for i in 6:
-			var arm = Node3D.new()
-			arm.rotation.z = i * PI / 3
-			wheel.add_child(arm)
-			box(Vector3(0.08, 0.6, 1.0), steel, Vector3(0, 0.45, 0), arm)
+		for i in 10:
+			var a = i * TAU / 10
+			var v = Vector3(-sin(a), cos(a), 0)
+			beam(Vector3.ZERO, v * 0.75, 0.025, steel, wheel)
+			box(Vector3(0.06, 0.28, 1.0), Color("7a5a38"), v * 0.72, wheel).rotation.z = a
+		bake(wheel)
 		data.rotor = wheel
+	bake(root)
 	nodes[it.id] = data
+
+func bicycle() -> void:
+	var root = Node3D.new()
+	root.position = Vector3(0, 0, 4)
+	add_child(root)
+	var frame = Color("c9a227")
+	var black = Color("151515")
+	for x in [-0.65, 0.65]:
+		var tyre = TorusMesh.new()
+		tyre.inner_radius = 0.37
+		tyre.outer_radius = 0.45
+		mesh(tyre, mat(black), Vector3(x, 0.5, 0), root).rotation.x = PI / 2
+		for i in 6:
+			var v = Vector3(cos(i * PI / 6), sin(i * PI / 6), 0) * 0.38
+			beam(Vector3(x, 0.5, 0) - v, Vector3(x, 0.5, 0) + v, 0.006, Color("cccccc"), root)
+	var rear = Vector3(-0.65, 0.5, 0)
+	var crank = Vector3(-0.1, 0.45, 0)
+	var seat = Vector3(-0.25, 1.05, 0)
+	var head = Vector3(0.45, 1.0, 0)
+	for s in [[rear, crank], [rear, seat], [crank, seat], [crank, head], [seat, head], [head, Vector3(0.65, 0.5, 0)], [head, Vector3(0.42, 1.2, 0)]]:
+		beam(s[0], s[1], 0.028, frame, root)
+	box(Vector3(0.32, 0.07, 0.14), black, seat + Vector3(-0.03, 0.08, 0), root)
+	beam(Vector3(0.42, 1.2, -0.28), Vector3(0.42, 1.2, 0.28), 0.025, black, root)
+	beam(crank + Vector3(0, -0.18, -0.18), crank + Vector3(0, 0.18, 0.18), 0.02, black, root)
+	box(Vector3(0.5, 0.3, 0.4), Color("3b6ea5"), Vector3(-1.35, 0.17, 0), root)
+	for z in [-0.35, 0.35]:
+		beam(Vector3(-0.95, 0.04, z), rear, 0.03, Color("555b60"), root)
+	bake(root)
 
 func scatter(m: Mesh, c: Color, points: Array) -> void:
 	var mm = MultiMesh.new()
@@ -331,34 +510,101 @@ func scatter(m: Mesh, c: Color, points: Array) -> void:
 	n.material_override = mat(c, 0.95)
 	add_child(n)
 
+func rock_mesh(seed_no: int) -> ArrayMesh:
+	var base = SphereMesh.new()
+	base.radius = 1.0
+	base.height = 2.0
+	base.radial_segments = 11
+	base.rings = 7
+	var arr = base.get_mesh_arrays()
+	var fn = FastNoiseLite.new()
+	fn.seed = seed_no
+	fn.frequency = 0.9
+	var st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_smooth_group(-1)
+	for i in arr[Mesh.ARRAY_INDEX]:
+		var v = arr[Mesh.ARRAY_VERTEX][i]
+		st.add_vertex(v * (1.0 + fn.get_noise_3dv(v) * 0.7))
+	st.generate_normals()
+	return st.commit()
+
+func coast(a: float) -> float:
+	return 63.0 + sin(a * 5.0) * 1.6 + sin(a * 11.0 + 2.0) * 0.9
+
+func beach() -> void:
+	var st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in 96:
+		var a = i * TAU / 96
+		var b = (i + 1) * TAU / 96
+		var rings = [[54.0, 54.0, -0.03, Color("7b6544")], [57.5, 57.5, -0.3, Color("d9c28f")], [59.0, 59.0, -0.55, Color("a58c63")], [coast(a), coast(b), -1.6, Color("4f5a4a")]]
+		for j in 3:
+			var p = rings[j]
+			var q = rings[j + 1]
+			var v = [[Vector3(cos(a), 0, sin(a)) * p[0] + Vector3(0, p[2], 0), p[3]], [Vector3(cos(b), 0, sin(b)) * p[1] + Vector3(0, p[2], 0), p[3]], [Vector3(cos(a), 0, sin(a)) * q[0] + Vector3(0, q[2], 0), q[3]], [Vector3(cos(b), 0, sin(b)) * q[1] + Vector3(0, q[2], 0), q[3]]]
+			for k in [0, 1, 2, 1, 3, 2]:
+				st.set_color(v[k][1])
+				st.set_normal(Vector3.UP)
+				st.add_vertex(v[k][0])
+	var m = StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.albedo_texture = noise(Color("c8c8c8"), Color.WHITE, 0.2)
+	m.uv1_triplanar = true
+	m.roughness = 0.9
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	apply_photo(m, "sand", Color.WHITE, 3.0)
+	mesh(st.commit(), m, Vector3.ZERO)
+
 func nature() -> void:
-	var trunks = []
-	var leaves = []
-	var flowers = [[], []]
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 7
-	for i in 34:
-		var a = i * 2.399
-		var p = Vector3(cos(a), 0, sin(a)) * rng.randf_range(34, 52)
-		trunks.append(Transform3D(Basis(), p + Vector3(0, 1.2, 0)))
-		for j in 4:
-			var o = Vector3(rng.randf_range(-1, 1), rng.randf_range(2.4, 3.8), rng.randf_range(-1, 1))
-			leaves.append(Transform3D(Basis().scaled(Vector3.ONE * rng.randf_range(0.8, 1.4)), p + o))
-	for i in 260:
-		var p = Vector3(rng.randf_range(-40, 40), 0.18, rng.randf_range(-40, 40))
-		flowers[i % 2].append(Transform3D(Basis(), p))
-	var t = CylinderMesh.new()
-	t.top_radius = 0.18
-	t.bottom_radius = 0.32
-	t.height = 2.4
-	t.radial_segments = 7
-	scatter(t, Color("4e3524"), trunks)
-	var l = SphereMesh.new()
-	l.radial_segments = 8
-	l.rings = 4
-	l.radius = 1.0
-	l.height = 1.8
-	scatter(l, Color("2f5b27"), leaves)
+	beach()
+	var rocks = [[], [], []]
+	for i in 90: # boulders along the shore
+		var a = rng.randf() * TAU
+		var p = Vector3(cos(a), 0, sin(a)) * rng.randf_range(56.5, 62)
+		p.y = -0.4
+		var s = rng.randf_range(0.3, 1.5)
+		rocks[i % 3].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.5, 0.9), s)), p))
+	for c in [Vector2(-38, -30), Vector2(40, -22), Vector2(-30, 40)]: # outcrops
+		blocks.append([c.x, c.y, 6.5])
+		for i in 9:
+			var p = Vector3(c.x + rng.randf_range(-4, 4), rng.randf_range(0, 1.5), c.y + rng.randf_range(-4, 4))
+			var s = rng.randf_range(1.5, 3.5)
+			rocks[i % 3].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.7, 1.4), s)), p))
+	var shades = [Color("5d5a55"), Color("46433f"), Color("6e675c")]
+	for i in 3:
+		scatter(rock_mesh(i + 3), shades[i], rocks[i])
+	var pebbles = []
+	var wood = []
+	var flowers = [[], []]
+	var reeds = []
+	for i in 420:
+		var a = rng.randf() * TAU
+		var p = Vector3(cos(a), 0, sin(a)) * rng.randf_range(55, 58.5)
+		p.y = -0.25
+		pebbles.append(Transform3D(Basis().scaled(Vector3.ONE * rng.randf_range(0.05, 0.18)), p))
+		var g = Vector3(rng.randf_range(-42, 42), 0.18, rng.randf_range(-42, 42))
+		flowers[i % 2].append(Transform3D(Basis(), g))
+		if i < 14:
+			wood.append(Transform3D(Basis(Vector3.UP, a * 3) * Basis(Vector3.RIGHT, PI / 2), p))
+		if i < 160:
+			var r = Vector3(cos(a), 0, sin(a)) * rng.randf_range(51, 54.5)
+			reeds.append(Transform3D(Basis(Vector3(cos(a), 0, sin(a)), rng.randf_range(-0.3, 0.3)).scaled(Vector3.ONE * rng.randf_range(0.6, 1.3)), r + Vector3(0, 0.4, 0)))
+	scatter(rock_mesh(9), Color("8c8478"), pebbles)
+	var log_mesh = CylinderMesh.new()
+	log_mesh.top_radius = 0.12
+	log_mesh.bottom_radius = 0.2
+	log_mesh.height = 2.2
+	log_mesh.radial_segments = 6
+	scatter(log_mesh, Color("8a7760"), wood)
+	var reed = CylinderMesh.new()
+	reed.top_radius = 0.0
+	reed.bottom_radius = 0.07
+	reed.height = 0.9
+	reed.radial_segments = 4
+	scatter(reed, Color("8d9a4a"), reeds)
 	var f = SphereMesh.new()
 	f.radial_segments = 5
 	f.rings = 2
@@ -366,6 +612,33 @@ func nature() -> void:
 	f.height = 0.12
 	scatter(f, Color("e8d24a"), flowers[0])
 	scatter(f, Color("d9d2f0"), flowers[1])
+	var trunks = []
+	var leaves = []
+	for i in 30:
+		var a = i * 2.399
+		var p = Vector3(cos(a), 0, sin(a)) * rng.randf_range(34, 50)
+		trunks.append(Transform3D(Basis(), p + Vector3(0, 1.2, 0)))
+		for j in 5:
+			var o = Vector3(rng.randf_range(-1, 1), rng.randf_range(2.4, 4.0), rng.randf_range(-1, 1))
+			leaves.append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3.ONE * rng.randf_range(0.8, 1.3)), p + o))
+	var trunk = CylinderMesh.new()
+	trunk.top_radius = 0.16
+	trunk.bottom_radius = 0.34
+	trunk.height = 2.4
+	trunk.radial_segments = 7
+	scatter(trunk, Color("4e3524"), trunks)
+	scatter(rock_mesh(21), Color("2f5b27"), leaves)
+	var pier = Node3D.new() # wooden jetty
+	add_child(pier)
+	for i in 16:
+		box(Vector3(2.0, 0.12, 0.55), Color("7a5a38"), Vector3(14, -0.05, 55.5 + i * 0.62), pier)
+		if i % 4 == 0:
+			for x in [13.1, 14.9]:
+				cyl(0.13, 1.8, wood_color(), Vector3(x, -0.7, 55.5 + i * 0.62), pier)
+	bake(pier)
+
+func wood_color() -> Color:
+	return Color("4e3524")
 
 func item(id: int):
 	for it in items:
@@ -395,6 +668,8 @@ func sockets(id: int) -> int:
 	if id == -2:
 		return 1
 	var k = item(id).k
+	if k.ends_with("battery"):
+		return 10
 	return 4 if k == "bigpole" else (2 if k == "pole" else 1)
 
 func used(id: int) -> int:
@@ -410,8 +685,18 @@ func redraw() -> void:
 				live[c[1]] = true
 	for n in cable_root.get_children():
 		n.queue_free()
+	var taken = {}
 	for c in cables:
-		var m = Cable.build(spot(c[0]), spot(c[1]))
+		var ends = []
+		for id in c:
+			var at = spot(id)
+			var it = item(id) if id >= 0 else null
+			if it and it.k == "bigpole":
+				var n = taken.get(id, 0)
+				taken[id] = n + 1
+				at += [Vector3(-0.65, 0, 0), Vector3(0, 0, 0), Vector3(0.65, 0, 0), Vector3(0, -0.45, 0)][n % 4]
+			ends.append(at)
+		var m = Cable.build(ends[0], ends[1])
 		if m:
 			var mi = mesh(m, shader("res://shaders/cable.gdshader"), Vector3.ZERO, cable_root)
 			mi.set_instance_shader_parameter("powered", 1.0 if live.has(c[0]) else 0.0)
@@ -432,6 +717,9 @@ func can_place() -> bool:
 		return false
 	if p.x > -13.5 and p.x < -3 and p.z > 1.5 and p.z < 11.5:
 		return false
+	for b in blocks:
+		if Vector2(p.x - b[0], p.z - b[1]).length() < b[2]:
+			return false
 	for it in items:
 		if Vector2(it.x - p.x, it.z - p.z).length() < 2.5:
 			return false
@@ -463,6 +751,7 @@ func place() -> void:
 	next_id += 1
 	items.append(it)
 	spawn(it)
+	chirp(300.0, 0.2)
 	note = "Placed. Now tap CABLE and link it towards the grid box."
 	end_place()
 	save_game()
@@ -480,21 +769,51 @@ func link() -> void:
 	if first == aim:
 		note = "Pick a different second end."
 	elif used(first) >= sockets(first) or used(aim) >= sockets(aim):
-		note = "No free socket. Single pole takes 1 in, 1 out. Triple takes 3 in, 1 out."
+		note = "No free socket there. Batteries take 10, triple pole 3 in + 1 out."
 	elif Vector2(a.x - b.x, a.z - b.z).length() > reach():
 		note = "Too far: max %d m. Put a pole in between." % int(reach())
 	else:
 		cables.append([first, aim])
 		redraw()
+		chirp(880.0, 0.25)
 		note = "Connected and LIVE." if live.has(aim) else "Linked, but no path to the grid box yet."
 		save_game()
 	first = -3
 
-func cut() -> void:
-	cables = cables.filter(func(c): return c[0] != aim and c[1] != aim)
+func remove_all(id: int) -> void:
+	cables = cables.filter(func(c): return c[0] != id and c[1] != id)
+	first = -3
+	unfirst = -3
+	redraw()
+
+## Removes one cable: the only one on an object, or the one between two picks.
+func unlink() -> void:
+	if aim == -3:
+		note = "Point the + at one end of the cable and tap UNLINK."
+		return
+	if unfirst == -3 or unfirst == aim:
+		var mine = cables.filter(func(c): return c[0] == aim or c[1] == aim)
+		if mine.size() == 0:
+			note = "No cable here."
+			unfirst = -3
+			return
+		if mine.size() > 1:
+			unfirst = aim
+			note = "%d cables here. Point at the OTHER end and tap UNLINK." % mine.size()
+			return
+		cables.erase(mine[0])
+	else:
+		var found = cables.filter(func(c): return (c[0] == unfirst and c[1] == aim) or (c[0] == aim and c[1] == unfirst))
+		if found.size() == 0:
+			note = "Those two are not connected. Pick another end."
+			return
+		cables.erase(found[0])
+	unfirst = -3
 	first = -3
 	redraw()
-	note = "Cables removed."
+	chirp(180.0, 0.2)
+	note = "Cable disconnected."
+	save_game()
 
 func sell() -> void:
 	if aim < 0:
@@ -503,7 +822,7 @@ func sell() -> void:
 	var it = item(aim)
 	money += SHOP[it.k][0] * 0.7
 	var id = aim
-	cut()
+	remove_all(id)
 	nodes[id].root.queue_free()
 	nodes.erase(id)
 	items.erase(it)
@@ -577,8 +896,8 @@ func rebuild() -> void:
 		layer.add_child(bg)
 		var left = bg.position.x + 20
 		var i = 0
-		for t in ["shop", "skills", "stats", "close"]:
-			button("tab:" + t, t.to_upper(), left + i * 202, 130, 192, 70)
+		for t in ["shop", "skills", "stats", "setup", "close"]:
+			button("tab:" + t, t.to_upper(), left + i * 162, 130, 154, 70)
 			i += 1
 		i = 0
 		if tab == "shop":
@@ -600,25 +919,49 @@ func rebuild() -> void:
 				buttons["skill:" + k].modulate = Color("6dffc0") if k in skills else (Color.WHITE if open else Color(0.45, 0.45, 0.5))
 			if sel != "":
 				button("learn", "%s: %s  |  RESEARCH $%d" % [SKILLS[sel][3], SKILLS[sel][2], SKILLS[sel][0]], left, 595, 800, 85)
+		elif tab == "setup":
+			var names = ["LOW", "MEDIUM", "HIGH"]
+			for q in 3:
+				button("q:%d" % q, ("> " if q == gfx else "") + "GRAPHICS " + names[q], left, 230 + q * 90, 800, 80)
+			button("sound", "SOUND: " + ("ON" if sound else "OFF"), left, 500, 800, 80)
+			button("reset", "TAP AGAIN TO ERASE" if confirm_reset else "NEW GAME", left, 600, 800, 80)
 		else:
+			graph(left, 540)
 			var count = 0
 			for it in items:
 				count += 1 if live.has(it.id) else 0
-			button("tab:stats", "Contract level %d\nDevices %d (%d live)\nBattery %d kWh\nWind %d%%   Cloud %d%%" % [level + 1, items.size(), count, int(store), int(sky_ctl.wind * 100), int(sky_ctl.cloud * 100)], left, 220, 800, 300)
+			button("tab:stats", "Contract level %d\nDevices %d (%d live)\nBattery %d kWh\nWind %d%%   Cloud %d%%" % [level + 1, items.size(), count, int(store), int(sky_ctl.wind * 100), int(sky_ctl.cloud * 100)], left, 210, 800, 220)
 		return
 	var plus = Label.new()
 	plus.text = "+"
 	plus.add_theme_font_size_override("font_size", 40)
 	plus.position = size / 2 - Vector2(12, 28)
 	layer.add_child(plus)
-	var list = {"walk": ["act", "upg", "cable", "phone", "lamp"], "place": ["place", "cancel"], "cable": ["link", "cut", "sell", "done"]}[mode]
+	var list = {"walk": ["act", "upg", "cable", "phone", "lamp"], "place": ["place", "cancel"], "cable": ["link", "unlink", "sell", "done"]}[mode]
 	var n = 0
 	for id in list:
 		button(id, id.to_upper(), x, 130 + n * 110, 240, 95)
 		n += 1
 
 func press(k: String, id: int) -> void:
-	if k.begins_with("buy:"):
+	chirp(520.0, 0.05)
+	if k != "reset":
+		confirm_reset = false
+	if k.begins_with("q:"):
+		gfx = int(k.substr(2))
+		quality.set_quality(gfx)
+		save_game()
+	elif k == "sound":
+		sound = not sound
+		save_game()
+	elif k == "reset":
+		if confirm_reset:
+			DirAccess.remove_absolute("user://save3.cfg")
+			set_process(false)
+			get_tree().reload_current_scene()
+			return
+		confirm_reset = true
+	elif k.begins_with("buy:"):
 		mode = "walk"
 		start_place(k.substr(4))
 	elif k.begins_with("skill:"):
@@ -638,14 +981,15 @@ func press(k: String, id: int) -> void:
 	elif k == "cable":
 		mode = "cable"
 		first = -3
+		unfirst = -3
 		note = "Point + at one end and tap LINK."
 	elif k == "done":
 		mode = "walk"
 	elif k == "link":
 		link()
 		return
-	elif k == "cut":
-		cut()
+	elif k == "unlink":
+		unlink()
 		return
 	elif k == "sell":
 		sell()
@@ -724,6 +1068,9 @@ func _process(delta: float) -> void:
 	for w in WALLS:
 		if absf(p.x - w[0]) < w[2] + 0.3 and absf(p.z - w[1]) < w[3] + 0.3:
 			p = cam.position
+	for b in blocks:
+		if Vector2(p.x - b[0], p.z - b[1]).length() < b[2]:
+			p = cam.position
 	var flat = Vector2(p.x, p.z).limit_length(56.0)
 	cam.position = Vector3(flat.x, 1.7, flat.y)
 
@@ -796,6 +1143,7 @@ func _process(delta: float) -> void:
 			level += 1
 			streak = 0.0
 			note = "Contract complete! Demand has doubled."
+			chirp(1200.0, 0.8)
 			save_game()
 	else:
 		streak = 0.0
@@ -807,7 +1155,7 @@ func _process(delta: float) -> void:
 	var seen = ""
 	if aim != -3:
 		seen = "Looking at: %s (%s)" % [title(aim), "live" if live.has(aim) else "not connected"]
-	hud.text = "$%d   %02d:00\nContract: %.0f / %.0f kW for %.1f / 24 h\n%s\n%s" % [int(money), int(sky_ctl.hour), supply, need, streak, note, seen]
+	hud.text = "$%d   %02d:00\nContract: %.0f / %.0f kW for %.1f / 24 h\nNEXT: %s\n%s\n%s" % [int(money), int(sky_ctl.hour), supply, need, streak, goal(supply, need), note, seen]
 	if buttons.has("act"):
 		buttons.act.visible = near != -1
 		buttons.upg.visible = near >= 0
@@ -827,14 +1175,97 @@ func _process(delta: float) -> void:
 				buttons.act.text = "CHECK"
 			buttons.upg.text = "UPGRADE $%d" % int(SHOP[it.k][0] * it.lvl * 0.8)
 
+	feedback(delta, supply, need, dh)
 	save_t += delta
 	if save_t > 10.0:
 		save_game()
 
+func extras() -> void:
+	quality.set_quality.call_deferred(gfx)
+	speaker = AudioStreamPlayer.new()
+	speaker.max_polyphony = 4
+	add_child(speaker)
+	tool_hand = Node3D.new()
+	tool_hand.position = Vector3(0.32, -0.3, -0.6)
+	cam.add_child(tool_hand)
+	box(Vector3(0.09, 0.09, 0.45), Color("e3b08a"), Vector3(0.05, -0.05, 0.25), tool_hand)
+	box(Vector3(0.1, 0.12, 0.16), Color("e3b08a"), Vector3.ZERO, tool_hand)
+	box(Vector3(0.05, 0.3, 0.05), Color("222222"), Vector3(0, 0.1, -0.03), tool_hand)
+	box(Vector3(0.11, 0.07, 0.06), Color("e0a126"), Vector3(0, 0.27, -0.03), tool_hand)
+
+func chirp(freq: float, length: float) -> void:
+	if not sound or speaker == null:
+		return
+	var rate = 22050
+	var data = PackedByteArray()
+	var count = int(rate * length)
+	data.resize(count * 2)
+	for i in count:
+		data.encode_s16(i * 2, int(sin(TAU * freq * i / rate) * 7000.0 * (1.0 - float(i) / count)))
+	var wav = AudioStreamWAV.new()
+	wav.format = AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate = rate
+	wav.data = data
+	speaker.stream = wav
+	speaker.play()
+
+func feedback(delta: float, supply: float, need: float, dh: float) -> void:
+	earned += supply * dh * 0.5
+	tick += delta
+	if tick >= 1.0:
+		tick = 0.0
+		history.append(Vector2(supply, need))
+		if history.size() > 60:
+			history.pop_front()
+		if pedal_id >= 0:
+			chirp(110.0, 0.12)
+	pop_t += delta
+	if pop_t >= 5.0:
+		pop_t = 0.0
+		if earned >= 1.0:
+			var l = Label.new()
+			l.text = "+$%d" % int(earned)
+			l.add_theme_font_size_override("font_size", 44)
+			l.add_theme_color_override("font_color", Color("8dffb0"))
+			l.position = Vector2(get_viewport().get_visible_rect().size.x / 2 - 40, 60)
+			hud.add_child(l)
+			var t = create_tween()
+			t.tween_property(l, "position:y", 10.0, 1.2)
+			t.tween_callback(l.queue_free)
+		earned = 0.0
+	tool_hand.visible = mode == "cable" or (mode == "walk" and near >= 0)
+	bob += delta * (9.0 if move.length() > 0.1 else 1.6)
+	tool_hand.position.y = -0.3 + sin(bob) * (0.018 if move.length() > 0.1 else 0.004)
+
+func goal(supply: float, need: float) -> String:
+	if items.is_empty():
+		return "Open PHONE, buy a solar panel or windmill."
+	for it in items:
+		if not it.k.ends_with("pole") and not live.has(it.id):
+			return "Cable your %s to the grid box." % NAMES[it.k]
+	if supply < need:
+		if sky_ctl.hour >= 18.0 or sky_ctl.hour < 6.0:
+			return "Night: use a battery, windmill, hydro or generator."
+		return "Add %d kW more power." % int(ceil(need - supply))
+	return "Keep the power steady until 24 h."
+
+## Delivered (green) against demand (orange) for the last minute.
+func graph(x: float, y: float) -> void:
+	var top = 1.0
+	for h in history:
+		top = maxf(top, maxf(h.x, h.y))
+	for series in 2:
+		var line = Line2D.new()
+		line.width = 4
+		line.default_color = Color("35d07f") if series == 0 else Color("e8a33d")
+		for i in history.size():
+			line.add_point(Vector2(x + i * 13.3, y + 130 - history[i][series] / top * 120))
+		layer.add_child(line)
+
 ## Runs only in the headless build check, to surface script errors.
 func selftest() -> void:
 	money = 9999.0
-	for t in ["shop", "skills", "stats"]:
+	for t in ["shop", "skills", "stats", "setup"]:
 		mode = "phone"
 		tab = t
 		rebuild()
@@ -861,13 +1292,19 @@ func selftest() -> void:
 	near = -4
 	press("act", 0)
 	_process(0.1)
+	aim = items[1].id
+	unlink()
+	aim = items[0].id
 	sell()
 	items = []
 	nodes = {}
 	cables = [[-2, -1]]
+	for k in ["q:0", "q:2", "sound", "tab:stats", "tab:close"]:
+		press(k, 0)
+	feedback(9.0, 10.0, 40.0, 1.0)
 	print("SELFTEST DONE")
 
-const KEYS = ["money", "level", "streak", "store", "items", "cables", "skills", "next_id"]
+const KEYS = ["gfx", "sound", "money", "level", "streak", "store", "items", "cables", "skills", "next_id"]
 
 func save_game() -> void:
 	save_t = 0.0
