@@ -665,7 +665,7 @@ func nature() -> void:
 func wood_color() -> Color:
 	return Color("4e3524")
 
-func item(id: int):
+func item(id: int) -> Variant:
 	for it in items:
 		if it.id == id:
 			return it
@@ -941,7 +941,7 @@ func buy_part(j: int) -> void:
 		money -= part_cost(it, lv)
 		var parts = it.get("parts", {})
 		parts[n] = lv + 1
-		it["parts"] = parts
+		it.merge({"parts": parts}, true)
 		note = "%s upgraded to level %d." % [n, lv + 1]
 		chirp(700.0, 0.2)
 		save_game()
