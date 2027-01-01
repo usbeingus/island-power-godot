@@ -5,18 +5,20 @@ const Grass = preload("res://scripts/world/grass_chunk.gd")
 const Quality = preload("res://scripts/world/quality.gd")
 const Cable = preload("res://scripts/world/cable_mesh.gd")
 const Wash = preload("res://scripts/world/solar_wash.gd")
-const SHOP = {"pole": [30, 0.0], "bigpole": [80, 0.0], "solar": [120, 30.0], "turbine": [250, 40.0], "bigturbine": [700, 120.0], "battery": [200, 40.0], "bigbattery": [600, 120.0], "generator": [350, 60.0], "hydro": [450, 50.0]}
-const NAMES = {"pole": "Single pole", "bigpole": "Triple pole", "solar": "Solar panel", "turbine": "Small windmill", "bigturbine": "Big windmill", "battery": "Small battery", "bigbattery": "Big battery", "generator": "Fuel generator", "hydro": "Hydro pump"}
+const SHOP = {"pole": [30, 0.0], "bigpole": [80, 0.0], "solar": [120, 30.0], "turbine": [250, 40.0], "bigturbine": [700, 120.0], "battery": [200, 40.0], "bigbattery": [600, 120.0], "generator": [350, 60.0], "hydro": [450, 50.0], "reactor": [2500, 250.0]}
+const NAMES = {"pole": "Single pole", "bigpole": "Triple pole", "solar": "Solar panel", "turbine": "Small windmill", "bigturbine": "Big windmill", "battery": "Small battery", "bigbattery": "Big battery", "generator": "Fuel generator", "hydro": "Hydro pump", "reactor": "Microreactor"}
 # cost, needs, description, short name, column, row
-const SKILLS = {"pedal1": [50, "", "Pedal +15 kW", "Chain", 0, 0], "pedal2": [120, "pedal1", "Pedal +15 kW", "Flywheel", 0, 1], "pedal3": [250, "pedal2", "Pedal +25 kW", "Pro bike", 0, 2], "solar1": [200, "", "Solar +30%", "Cells", 1, 0], "solar2": [350, "solar1", "Dirt builds 70% slower", "Coating", 1, 1], "wind1": [300, "", "Windmills +30%", "Blades", 2, 0], "wind2": [600, "wind1", "Windmills another +30%", "Gearbox", 2, 1], "batt1": [250, "", "Battery storage x2", "Deep cell", 3, 0], "batt2": [450, "batt1", "Battery power +50%", "Inverter", 3, 1], "cable1": [150, "", "Cables reach 22 m", "Cable", 4, 0], "fuel1": [300, "", "Generator uses half the fuel", "Injector", 5, 0], "hydro1": [400, "", "Hydro +40%", "Turbine", 5, 1]}
+const SKILLS = {"pedal1": [50, "", "Pedal +15 kW", "Chain", 0, 0], "pedal2": [120, "pedal1", "Pedal +15 kW", "Flywheel", 0, 1], "pedal3": [250, "pedal2", "Pedal +25 kW", "Pro bike", 0, 2], "solar1": [200, "", "Solar +30%", "Cells", 1, 0], "solar2": [350, "solar1", "Dirt builds 70% slower", "Coating", 1, 1], "wind1": [300, "", "Windmills +30%", "Blades", 2, 0], "wind2": [600, "wind1", "Windmills another +30%", "Gearbox", 2, 1], "batt1": [250, "", "Battery storage x2", "Deep cell", 3, 0], "batt2": [450, "batt1", "Battery power +50%", "Inverter", 3, 1], "cable1": [150, "", "Cables reach 22 m", "Cable", 4, 0], "fuel1": [300, "", "Generator uses half the fuel", "Injector", 5, 0], "grid1": [500, "cable1", "Cables carry 400 kW", "Thick grid", 4, 1], "grid2": [1500, "grid1", "Cables carry 1000 kW", "Super grid", 4, 2], "hydro1": [400, "", "Hydro +40%", "Turbine", 5, 1]}
 # walls of the house: centre x, centre z, half width, half depth
 const WALLS = [[-11.5, 6.5, 0.1, 3.0], [-4.5, 6.5, 0.1, 3.0], [-8.0, 3.5, 3.5, 0.1], [-9.6, 9.5, 1.9, 0.1], [-5.4, 9.5, 0.9, 0.1]]
+const PARTS = {"solar": [["Tracker", "out"], ["Cells", "out"], ["Coating", "care"]], "turbine": [["Blades", "out"], ["Generator", "out"], ["Gearbox", "care"]], "battery": [["Cells", "cap"], ["Inverter", "rate"]], "generator": [["Engine", "out"], ["Fuel tank", "care"]], "hydro": [["Generator", "out"], ["Bearings", "out"]], "reactor": [["Output", "out"], ["Fuel core", "care"]]}
 const BED = Vector2(-10.2, 5.0)
 const GRID = Vector3(-4.3, 1.2, 6)
 
 var sky_ctl
 var cam: Camera3D
 var money = 150.0
+var cable_stock = 60.0
 var level = 0
 var streak = 0.0
 var store = 0.0
@@ -44,6 +46,12 @@ var placing = ""
 var ghost: MeshInstance3D
 var first = -3
 var unfirst = -3
+var wire_ends = []
+var wire_nodes = []
+var red = {}
+var aimed_wire = -1
+var wire_mark: Label3D
+var sel_item = -1
 var aim = -3
 var cable_root: Node3D
 var yaw = 0.0
@@ -444,6 +452,23 @@ func spawn(it: Dictionary) -> void:
 		beam(Vector3(-0.75, 0.6, -0.2), Vector3(-1.1, 1.5, -0.2), 0.07, dark, root)
 		for x in [-0.6, 0.6]:
 			cyl(0.16, 1.1, Color("111111"), Vector3(x, 0.16, 0), root).rotation.x = PI / 2
+	elif it.k == "reactor":
+		var body = Color("8f969b")
+		box(Vector3(2.6, 0.2, 1.5), dark, Vector3(0, 0.1, 0), root)
+		box(Vector3(2.4, 1.5, 1.3), body, Vector3(0, 0.95, 0), root)
+		for i in 9:
+			box(Vector3(0.95, 0.05, 0.05), dark, Vector3(-0.6, 0.5 + i * 0.11, 0.68), root)
+		box(Vector3(0.9, 0.5, 0.05), dark, Vector3(0.6, 0.8, 0.67), root)
+		cyl(0.2, 0.05, Color("f2f2f2"), Vector3(0.6, 1.35, 0.67), root).rotation.x = PI / 2
+		for z in [-0.4, 0.4]:
+			beam(Vector3(-1.1, 1.9, z), Vector3(1.1, 1.9, z), 0.08, Color("b8332a"), root)
+			for x in [-1.1, 1.1]:
+				beam(Vector3(x, 1.7, z), Vector3(x, 1.9, z), 0.08, Color("b8332a"), root)
+		var l = Label3D.new()
+		l.position = Vector3(0.6, 0.8, 0.71)
+		l.pixel_size = 0.004
+		root.add_child(l)
+		data.label = l
 	else:
 		root.position.y = -0.3
 		for z in [-0.9, 0.9]:
@@ -685,6 +710,9 @@ func redraw() -> void:
 				live[c[1]] = true
 	for n in cable_root.get_children():
 		n.queue_free()
+	wire_ends = []
+	wire_nodes = []
+	aimed_wire = -1
 	var taken = {}
 	for c in cables:
 		var ends = []
@@ -696,10 +724,34 @@ func redraw() -> void:
 				taken[id] = n + 1
 				at += [Vector3(-0.65, 0, 0), Vector3(0, 0, 0), Vector3(0.65, 0, 0), Vector3(0, -0.45, 0)][n % 4]
 			ends.append(at)
+		wire_ends.append(ends)
+		wire_nodes.append(null)
 		var m = Cable.build(ends[0], ends[1])
 		if m:
 			var mi = mesh(m, shader("res://shaders/cable.gdshader"), Vector3.ZERO, cable_root)
 			mi.set_instance_shader_parameter("powered", 1.0 if live.has(c[0]) else 0.0)
+			wire_nodes[-1] = mi
+			mi.set_meta("normal", mi.material_override)
+	markers()
+
+func markers() -> void:
+	if mode != "cable":
+		return
+	for id in [-1, -2] + items.map(func(i): return i.id):
+		var l = Label3D.new()
+		l.text = "O\n%d/%d" % [used(id), sockets(id)]
+		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		l.no_depth_test = true
+		l.font_size = 64
+		l.pixel_size = 0.004
+		l.modulate = Color("ff6a5a") if used(id) >= sockets(id) else Color("6dffb0")
+		l.position = spot(id) + Vector3(0, 0.35, 0)
+		cable_root.add_child(l)
+
+func span(c: Array) -> float:
+	var a = spot(c[0])
+	var b = spot(c[1])
+	return Vector2(a.x - b.x, a.z - b.z).length()
 
 func reach() -> float:
 	return 22.0 if "cable1" in skills else 15.0
@@ -734,6 +786,19 @@ func start_place(k: String) -> void:
 	var b = BoxMesh.new()
 	b.size = Vector3(0.4, 3, 0.4) if k.ends_with("pole") else Vector3(2.4, 1.4, 2.0)
 	ghost = mesh(b, shader("res://shaders/placement_ghost.gdshader"), Vector3.ZERO)
+	var area = PlaneMesh.new()
+	area.size = Vector2(16, 16)
+	mesh(area, shader("res://shaders/placement_ghost.gdshader"), Vector3(0, -(1.5 if k.ends_with("pole") else 0.7) + 0.06, 0), ghost)
+	var taken = StandardMaterial3D.new()
+	taken.albedo_color = Color(1.0, 0.75, 0.1, 0.35)
+	taken.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	taken.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	for it in items:
+		var foot = PlaneMesh.new()
+		foot.size = Vector2(2.4, 2.4)
+		var f = mesh(foot, taken, Vector3(it.x, 0.09, it.z), ghost)
+		f.top_level = true
+		f.position = Vector3(it.x, 0.09, it.z)
 	note = "Stand at the shore, face the sea, tap PLACE." if k == "hydro" else "Look where you want it, then tap PLACE."
 
 func end_place() -> void:
@@ -772,7 +837,10 @@ func link() -> void:
 		note = "No free socket there. Batteries take 10, triple pole 3 in + 1 out."
 	elif Vector2(a.x - b.x, a.z - b.z).length() > reach():
 		note = "Too far: max %d m. Put a pole in between." % int(reach())
+	elif span([first, aim]) > cable_stock:
+		note = "Not enough cable. Buy a cable roll in the shop."
 	else:
+		cable_stock -= span([first, aim])
 		cables.append([first, aim])
 		redraw()
 		chirp(880.0, 0.25)
@@ -781,6 +849,9 @@ func link() -> void:
 	first = -3
 
 func remove_all(id: int) -> void:
+	for c in cables:
+		if c[0] == id or c[1] == id:
+			cable_stock += span(c)
 	cables = cables.filter(func(c): return c[0] != id and c[1] != id)
 	first = -3
 	unfirst = -3
@@ -801,12 +872,14 @@ func unlink() -> void:
 			unfirst = aim
 			note = "%d cables here. Point at the OTHER end and tap UNLINK." % mine.size()
 			return
+		cable_stock += span(mine[0])
 		cables.erase(mine[0])
 	else:
 		var found = cables.filter(func(c): return (c[0] == unfirst and c[1] == aim) or (c[0] == aim and c[1] == unfirst))
 		if found.size() == 0:
 			note = "Those two are not connected. Pick another end."
 			return
+		cable_stock += span(found[0])
 		cables.erase(found[0])
 	unfirst = -3
 	first = -3
@@ -831,19 +904,125 @@ func sell() -> void:
 	save_game()
 
 func upgrade() -> void:
-	var it = item(near) if near >= 0 else null
+	if near < 0:
+		return
+	sel_item = near
+	mode = "phone"
+	tab = "parts"
+	move = Vector2.ZERO
+	move_id = -1
+	rebuild()
+
+func part(it: Dictionary, n: String) -> int:
+	return it.get("parts", {}).get(n, 0)
+
+func part_cost(it: Dictionary, lv: int) -> int:
+	return int(SHOP[it.k][0] * 0.35 * (lv + 1))
+
+## Total part levels on a machine that give one kind of effect.
+func bonus(it: Dictionary, effect: String) -> int:
+	var total = 0
+	for p in PARTS.get(it.k.replace("big", ""), []):
+		if p[1] == effect:
+			total += part(it, p[0])
+	return total
+
+func buy_part(j: int) -> void:
+	var it = item(sel_item)
 	if it == null:
 		return
-	var cost = int(SHOP[it.k][0] * it.lvl * 0.8)
-	if it.lvl >= 5:
-		note = "Already level 5."
-	elif money < cost:
-		note = "Upgrade costs $%d." % cost
+	var n = PARTS[it.k.replace("big", "")][j][0]
+	var lv = part(it, n)
+	if lv >= 3:
+		note = "That part is already at level 3."
+	elif money < part_cost(it, lv):
+		note = "You need $%d." % part_cost(it, lv)
 	else:
-		money -= cost
-		it.lvl += 1
-		note = "%s is now level %d." % [NAMES[it.k], it.lvl]
+		money -= part_cost(it, lv)
+		var parts = it.get("parts", {})
+		parts[n] = lv + 1
+		it["parts"] = parts
+		note = "%s upgraded to level %d." % [n, lv + 1]
+		chirp(700.0, 0.2)
 		save_game()
+
+func cut_wire() -> void:
+	if aimed_wire < 0 or aimed_wire >= cables.size():
+		note = "Point the + straight at a wire, then tap CUT WIRE."
+		return
+	var c = cables[aimed_wire]
+	cable_stock += span(c)
+	cables.remove_at(aimed_wire)
+	first = -3
+	unfirst = -3
+	redraw()
+	chirp(180.0, 0.2)
+	note = "Wire cut between %s and %s." % [title(c[0]), title(c[1])]
+	save_game()
+
+## Finds the wire nearest the + on screen.
+func pick_wire() -> void:
+	aimed_wire = -1
+	var spot_at = Vector3.ZERO
+	if mode == "cable":
+		var centre = get_viewport().get_visible_rect().size / 2
+		var best = 70.0
+		for i in wire_ends.size():
+			for step in 25:
+				var t = step / 24.0
+				var p = wire_ends[i][0].lerp(wire_ends[i][1], t) + Vector3.DOWN * 1.4 * t * (1.0 - t)
+				if p.distance_to(cam.position) > 25.0 or cam.is_position_behind(p):
+					continue
+				var d = cam.unproject_position(p).distance_to(centre)
+				if d < best:
+					best = d
+					aimed_wire = i
+					spot_at = p
+	if wire_mark == null:
+		wire_mark = Label3D.new()
+		wire_mark.text = "X"
+		wire_mark.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		wire_mark.no_depth_test = true
+		wire_mark.font_size = 96
+		wire_mark.pixel_size = 0.004
+		wire_mark.modulate = Color("ffd23f")
+		add_child(wire_mark)
+	wire_mark.visible = aimed_wire >= 0
+	wire_mark.position = spot_at
+
+## Sends each machine's power along the wires to the grid box. A wire over its
+## limit turns red and the extra is lost.
+func flow(made: Dictionary) -> float:
+	var limit = 1000.0 if "grid2" in skills else (400.0 if "grid1" in skills else 150.0)
+	var order = [-1]
+	var parent = {}
+	var head = 0
+	while head < order.size():
+		var id = order[head]
+		head += 1
+		for i in cables.size():
+			var c = cables[i]
+			if c[0] != id and c[1] != id:
+				continue
+			var other = c[1] if c[0] == id else c[0]
+			if other != -1 and not parent.has(other):
+				parent[other] = [id, i]
+				order.append(other)
+	var loads = {}
+	var now = {}
+	for k in range(order.size() - 1, 0, -1):
+		var id = order[k]
+		var total = loads.get(id, 0.0) + made.get(id, 0.0)
+		if total > limit:
+			now[parent[id][1]] = true
+			total = limit
+		loads[parent[id][0]] = loads.get(parent[id][0], 0.0) + total
+	if now != red:
+		red = now
+	for i in wire_nodes.size():
+		if wire_nodes[i]:
+			wire_nodes[i].material_override = mat(Color("d8261c")) if red.has(i) else wire_nodes[i].get_meta("normal", wire_nodes[i].material_override)
+	return loads.get(-1, 0.0)
 
 func learn(k: String) -> void:
 	var sk = SKILLS[k]
@@ -902,8 +1081,9 @@ func rebuild() -> void:
 		i = 0
 		if tab == "shop":
 			for k in SHOP:
-				button("buy:" + k, "%s  $%d" % [NAMES[k], SHOP[k][0]], left + (i % 2) * 405, 215 + (i / 2) * 92, 395, 82)
+				button("buy:" + k, "%s  $%d" % [NAMES[k], SHOP[k][0]], left + (i % 2) * 405, 215 + (i / 2) * 80, 395, 72)
 				i += 1
+			button("roll", "Cable roll 50 m  $40", left + (i % 2) * 405, 215 + (i / 2) * 80, 395, 72)
 		elif tab == "skills":
 			var top = Vector2(size.x / 2, 225)
 			for k in SKILLS:
@@ -919,6 +1099,14 @@ func rebuild() -> void:
 				buttons["skill:" + k].modulate = Color("6dffc0") if k in skills else (Color.WHITE if open else Color(0.45, 0.45, 0.5))
 			if sel != "":
 				button("learn", "%s: %s  |  RESEARCH $%d" % [SKILLS[sel][3], SKILLS[sel][2], SKILLS[sel][0]], left, 595, 800, 85)
+		elif tab == "parts":
+			var it = item(sel_item)
+			if it:
+				var plist = PARTS[it.k.replace("big", "")]
+				for j in plist.size():
+					var lv = part(it, plist[j][0])
+					var price = "MAX" if lv >= 3 else "$%d" % part_cost(it, lv)
+					button("part:%d" % j, "%s: %s  Lv %d/3   %s" % [NAMES[it.k], plist[j][0], lv, price], left, 230 + j * 100, 800, 86)
 		elif tab == "setup":
 			var names = ["LOW", "MEDIUM", "HIGH"]
 			for q in 3:
@@ -937,10 +1125,10 @@ func rebuild() -> void:
 	plus.add_theme_font_size_override("font_size", 40)
 	plus.position = size / 2 - Vector2(12, 28)
 	layer.add_child(plus)
-	var list = {"walk": ["act", "upg", "cable", "phone", "lamp"], "place": ["place", "cancel"], "cable": ["link", "unlink", "sell", "done"]}[mode]
+	var list = {"walk": ["act", "upg", "cable", "phone", "lamp"], "place": ["place", "cancel"], "cable": ["link", "wire", "unlink", "sell", "done"]}[mode]
 	var n = 0
 	for id in list:
-		button(id, id.to_upper(), x, 130 + n * 110, 240, 95)
+		button(id, "CUT WIRE" if id == "wire" else id.to_upper(), x, 130 + n * 110, 240, 95)
 		n += 1
 
 func press(k: String, id: int) -> void:
@@ -983,8 +1171,23 @@ func press(k: String, id: int) -> void:
 		first = -3
 		unfirst = -3
 		note = "Point + at one end and tap LINK."
+		redraw()
 	elif k == "done":
 		mode = "walk"
+		redraw()
+	elif k == "wire":
+		cut_wire()
+		return
+	elif k.begins_with("part:"):
+		buy_part(int(k.substr(5)))
+	elif k == "roll":
+		if money < 40:
+			note = "A cable roll costs $40."
+		else:
+			money -= 40
+			cable_stock += 50.0
+			note = "Bought 50 m of cable."
+			save_game()
 	elif k == "link":
 		link()
 		return
@@ -1011,7 +1214,7 @@ func press(k: String, id: int) -> void:
 			sleep()
 		elif near >= 0:
 			var it = item(near)
-			var cost = int(60 * it.dirt) if it.k == "generator" else 0
+			var cost = int(60 * it.dirt) if it.k == "generator" else (int(150 * it.dirt) if it.k == "reactor" else 0)
 			if money < cost:
 				note = "Fuel costs $%d." % cost
 			else:
@@ -1028,9 +1231,15 @@ func sleep() -> void:
 	if not night():
 		note = "You can only sleep at night (19:00 to 05:00)."
 		return
+	pedal_id = -1
+	var before = money
+	var hours = fposmod(6.0 - sky_ctl.hour, 24.0)
+	for i in int(ceil(hours * 2.0)):
+		_process(sky_ctl.day_length_sec / 48.0)
+		sky_ctl.hour = fposmod(sky_ctl.hour + 0.5, 24.0)
 	sky_ctl.hour = 6.0
 	sky_ctl.apply()
-	note = "Good morning. The contract timer paused while you slept."
+	note = "You slept %d h and earned $%d." % [int(round(hours)), int(money - before)]
 	save_game()
 
 func _input(e: InputEvent) -> void:
@@ -1102,39 +1311,77 @@ func _process(delta: float) -> void:
 	var gen = 0.0
 	if pedal_id >= 0 and live.has(-2):
 		gen = 45.0 + (15 if "pedal1" in skills else 0) + (15 if "pedal2" in skills else 0) + (25 if "pedal3" in skills else 0)
-	var capacity = 0.0
-	var rate = 0.0
+	var made = {-2: gen}
 	for it in items:
-		var boost = 1.0 + 0.4 * (it.lvl - 1)
+		var before = gen
+		var boost = (1.0 + 0.4 * (it.lvl - 1)) * (1.0 + 0.15 * bonus(it, "out"))
+		var care = 1.0 - 0.2 * bonus(it, "care")
 		var on = live.has(it.id)
 		if it.k == "solar":
-			it.dirt = minf(1.0, it.dirt + dh * (0.0025 if "solar2" in skills else 0.008))
+			it.dirt = minf(1.0, it.dirt + dh * care * (0.0025 if "solar2" in skills else 0.008))
 			Wash.set_dirt(nodes[it.id].panel, it.dirt)
 			if on:
 				gen += SHOP.solar[1] * boost * sun_power * (1.0 - it.dirt * 0.6) * (1.3 if "solar1" in skills else 1.0)
 		elif it.k.ends_with("turbine"):
-			it.dirt = minf(1.0, it.dirt + dh * 0.003)
+			it.dirt = minf(1.0, it.dirt + dh * care * 0.003)
 			nodes[it.id].rotor.rotation.z += delta * sky_ctl.wind * 4.0
 			if on:
 				gen += SHOP[it.k][1] * boost * sky_ctl.wind * (1.0 - it.dirt * 0.5) * (1.3 if "wind1" in skills else 1.0) * (1.3 if "wind2" in skills else 1.0)
-		elif it.k.ends_with("battery") and on:
-			capacity += (1600.0 if it.k == "bigbattery" else 400.0) * boost * (2.0 if "batt1" in skills else 1.0)
-			rate += SHOP[it.k][1] * boost * (1.5 if "batt2" in skills else 1.0)
 		elif it.k == "generator" and on and it.dirt < 1.0:
-			it.dirt = minf(1.0, it.dirt + dh * (0.02 if "fuel1" in skills else 0.04))
+			it.dirt = minf(1.0, it.dirt + dh * care * (0.02 if "fuel1" in skills else 0.04))
 			gen += SHOP.generator[1] * boost
 		elif it.k == "hydro":
 			nodes[it.id].rotor.rotation.z -= delta * 2.0
 			if on:
 				gen += SHOP.hydro[1] * boost * (1.4 if "hydro1" in skills else 1.0)
+		made[it.id] = gen - before
+
+	# a microreactor needs 20 kW from other sources to start, then runs on its own
+	var outside = gen
+	for it in items:
+		if it.k != "reactor":
+			continue
+		if not live.has(it.id) or it.dirt >= 1.0:
+			it["start"] = 0.0
+		elif it.get("start", 0.0) >= 1.0:
+			it.dirt = minf(1.0, it.dirt + dh * 0.02 * (1.0 - 0.2 * bonus(it, "care")))
+			made[it.id] = SHOP.reactor[1] * (1.0 + 0.4 * (it.lvl - 1)) * (1.0 + 0.15 * bonus(it, "out"))
+			gen += made[it.id]
+		elif outside >= 20.0:
+			it["start"] = it.get("start", 0.0) + dh * 0.5
+
+	gen = flow(made)
+	pick_wire()
 
 	var need = 40.0 * pow(2, level)
 	var supply = minf(gen, need)
+	# Each battery keeps its own charge. They fill and drain one at a time, in the order placed.
+	var cells = items.filter(func(c): return c.k.ends_with("battery"))
+	if cells.size() > 0 and store > 0.0 and not cells[0].has("charge"):
+		cells[0]["charge"] = minf(store, battery_cap(cells[0])) # carry over an old save
+	for c in cells:
+		c["charge"] = minf(c.get("charge", 0.0), battery_cap(c))
+	var on_cells = cells.filter(func(c): return live.has(c.id))
 	if gen > need:
-		store = minf(capacity, store + minf(gen - need, rate) * dh)
-	elif need - gen <= rate and store >= (need - gen) * dh:
-		store -= (need - gen) * dh
-		supply = need
+		var spare = (gen - need) * dh
+		for c in on_cells:
+			var put = minf(spare, minf(battery_rate(c) * dh, battery_cap(c) - c.charge))
+			c.charge += put
+			spare -= put
+	elif gen < need:
+		var want = (need - gen) * dh
+		var can = 0.0
+		for c in on_cells:
+			can += minf(c.charge, battery_rate(c) * dh)
+		if can >= want - 0.0001:
+			for c in on_cells:
+				var take = minf(want, minf(c.charge, battery_rate(c) * dh))
+				c.charge -= take
+				want -= take
+			supply = need
+	store = 0.0
+	for c in cells:
+		store += c.charge
 	money += supply * dh * 0.5
 	if supply >= need - 0.01:
 		streak += dh
@@ -1150,12 +1397,16 @@ func _process(delta: float) -> void:
 
 	for it in items:
 		if it.k.ends_with("battery"):
-			nodes[it.id].label.text = "%d%%" % int(100 * store / maxf(capacity, 1.0))
+			nodes[it.id].label.text = "%d%%\n%d / %d kWh" % [int(100.0 * it.get("charge", 0.0) / battery_cap(it)), int(it.get("charge", 0.0)), int(battery_cap(it))]
+		elif it.k == "reactor":
+			var st = it.get("start", 0.0)
+			var state = "NO FUEL" if it.dirt >= 1.0 else ("RUNNING" if st >= 1.0 else ("STARTUP %d%%" % int(st * 100) if st > 0.0 else "OFFLINE"))
+			nodes[it.id].label.text = "%s\nFuel %d%%" % [state, int(100 * (1.0 - it.dirt))]
 	board.text = "CITY CONTRACT %d\n%.0f / %.0f kW\n%.1f / 24 h" % [level + 1, supply, need, streak]
 	var seen = ""
 	if aim != -3:
 		seen = "Looking at: %s (%s)" % [title(aim), "live" if live.has(aim) else "not connected"]
-	hud.text = "$%d   %02d:00\nContract: %.0f / %.0f kW for %.1f / 24 h\nNEXT: %s\n%s\n%s" % [int(money), int(sky_ctl.hour), supply, need, streak, goal(supply, need), note, seen]
+	hud.text = "$%d   %02d:00\nContract: %.0f / %.0f kW for %.1f / 24 h\nCable %d m | NEXT: %s\n%s\n%s" % [int(money), int(sky_ctl.hour), supply, need, streak, int(cable_stock), goal(supply, need), note, seen]
 	if buttons.has("act"):
 		buttons.act.visible = near != -1
 		buttons.upg.visible = near >= 0
@@ -1171,9 +1422,11 @@ func _process(delta: float) -> void:
 				buttons.act.text = "REPAIR %d%%" % int(it.dirt * 100)
 			elif it.k == "generator":
 				buttons.act.text = "REFUEL $%d" % int(60 * it.dirt)
+			elif it.k == "reactor":
+				buttons.act.text = "FUEL $%d" % int(150 * it.dirt)
 			else:
 				buttons.act.text = "CHECK"
-			buttons.upg.text = "UPGRADE $%d" % int(SHOP[it.k][0] * it.lvl * 0.8)
+			buttons.upg.text = "UPGRADE"
 
 	feedback(delta, supply, need, dh)
 	save_t += delta
@@ -1237,6 +1490,13 @@ func feedback(delta: float, supply: float, need: float, dh: float) -> void:
 	bob += delta * (9.0 if move.length() > 0.1 else 1.6)
 	tool_hand.position.y = -0.3 + sin(bob) * (0.018 if move.length() > 0.1 else 0.004)
 
+func battery_cap(it: Dictionary) -> float:
+	var base = 1600.0 if it.k == "bigbattery" else 400.0
+	return base * (1.0 + 0.4 * (it.lvl - 1)) * (1.0 + 0.3 * bonus(it, "cap")) * (2.0 if "batt1" in skills else 1.0)
+
+func battery_rate(it: Dictionary) -> float:
+	return SHOP[it.k][1] * (1.0 + 0.4 * (it.lvl - 1)) * (1.0 + 0.3 * bonus(it, "rate")) * (1.5 if "batt2" in skills else 1.0)
+
 func goal(supply: float, need: float) -> String:
 	if items.is_empty():
 		return "Open PHONE, buy a solar panel or windmill."
@@ -1247,7 +1507,7 @@ func goal(supply: float, need: float) -> String:
 		if sky_ctl.hour >= 18.0 or sky_ctl.hour < 6.0:
 			return "Night: use a battery, windmill, hydro or generator."
 		return "Add %d kW more power." % int(ceil(need - supply))
-	return "Keep the power steady until 24 h."
+	return "A red wire is overloaded: use more wires to the grid box." if red.size() > 0 else "Keep the power steady until 24 h."
 
 ## Delivered (green) against demand (orange) for the last minute.
 func graph(x: float, y: float) -> void:
@@ -1265,6 +1525,10 @@ func graph(x: float, y: float) -> void:
 ## Runs only in the headless build check, to surface script errors.
 func selftest() -> void:
 	money = 9999.0
+	cable_stock = 999.0
+	press("roll", 0)
+	press("cable", 0)
+	press("done", 0)
 	for t in ["shop", "skills", "stats", "setup"]:
 		mode = "phone"
 		tab = t
@@ -1296,6 +1560,19 @@ func selftest() -> void:
 	unlink()
 	aim = items[0].id
 	sell()
+	for it in items:
+		if it.k != "pole" and it.k != "bigpole":
+			near = it.id
+			upgrade()
+			press("part:0", 0)
+			press("tab:close", 0)
+	press("cable", 0)
+	_process(0.1)
+	aimed_wire = 0
+	cut_wire()
+	press("done", 0)
+	sky_ctl.hour = 22.0
+	sleep()
 	items = []
 	nodes = {}
 	cables = [[-2, -1]]
@@ -1304,7 +1581,7 @@ func selftest() -> void:
 	feedback(9.0, 10.0, 40.0, 1.0)
 	print("SELFTEST DONE")
 
-const KEYS = ["gfx", "sound", "money", "level", "streak", "store", "items", "cables", "skills", "next_id"]
+const KEYS = ["cable_stock", "gfx", "sound", "money", "level", "streak", "store", "items", "cables", "skills", "next_id"]
 
 func save_game() -> void:
 	save_t = 0.0
