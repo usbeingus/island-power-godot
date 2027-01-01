@@ -904,7 +904,7 @@ func sell() -> void:
 	save_game()
 
 func upgrade() -> void:
-	if near < 0:
+	if near < 0 or not PARTS.has(item(near).k.replace("big", "")):
 		return
 	sel_item = near
 	mode = "phone"
@@ -929,7 +929,7 @@ func bonus(it: Dictionary, effect: String) -> int:
 
 func buy_part(j: int) -> void:
 	var it = item(sel_item)
-	if it == null:
+	if it == null or not PARTS.has(it.k.replace("big", "")):
 		return
 	var n = PARTS[it.k.replace("big", "")][j][0]
 	var lv = part(it, n)
@@ -1101,7 +1101,7 @@ func rebuild() -> void:
 				button("learn", "%s: %s  |  RESEARCH $%d" % [SKILLS[sel][3], SKILLS[sel][2], SKILLS[sel][0]], left, 595, 800, 85)
 		elif tab == "parts":
 			var it = item(sel_item)
-			if it:
+			if it and PARTS.has(it.k.replace("big", "")):
 				var plist = PARTS[it.k.replace("big", "")]
 				for j in plist.size():
 					var lv = part(it, plist[j][0])
