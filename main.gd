@@ -15,6 +15,8 @@ const PARTS = {"solar": [["Tracker", "out"], ["Cells", "out"], ["Coating", "care
 const NEW_SKILLS = {"build1": [200, "", "Build limit 12", "Land I"], "build2": [600, "build1", "Build limit 20", "Land II"], "build3": [1500, "build2", "Build limit 30", "Land III"], "build4": [4000, "build3", "Build limit 45", "Land IV"], "pedal4": [450, "pedal3", "Pedal +30 kW", "Dynamo"], "solar3": [600, "solar2", "Solar +30%", "Lenses"], "solar4": [900, "solar3", "Clouds matter half as much", "Cloud cells"], "wind3": [1100, "wind2", "Windmills +30%", "Carbon"], "batt3": [900, "batt2", "Storage +50%", "Mega cell"], "cable2": [600, "cable1", "Cables reach 28 m", "Long span"], "tough1": [400, "cable2", "Wires break half as often", "Armour"], "hydro2": [800, "hydro1", "Hydro +40%", "Big wheel"], "fuel2": [700, "fuel1", "Generator fuel halved again", "Hybrid"], "reac1": [2000, "fuel2", "Reactor +30%", "Core"], "reac2": [3000, "reac1", "Reactor fuel halved", "Breeder"], "work1": [350, "", "Worker walks faster", "Boots"], "work2": [700, "work1", "Worker wage halved", "Loyalty"], "pay1": [500, "", "City pays 15% more", "Deal"], "pay2": [1200, "pay1", "City pays 15% more again", "Big deal"]}
 const BRANCHES = [["build1", "build2", "build3", "build4"], ["pedal1", "pedal2", "pedal3", "pedal4"], ["solar1", "solar2", "solar3", "solar4"], ["wind1", "wind2", "wind3"], ["batt1", "batt2", "batt3"], ["cable1", "cable2", "tough1", "grid1", "grid2"], ["hydro1", "hydro2"], ["fuel1", "fuel2", "reac1", "reac2"], ["work1", "work2"], ["pay1", "pay2"]]
 const CABLES = [["Thin", 150.0, 40, "cable_stock"], ["Thick", 400.0, 150, "thick_stock"], ["Super", 1500.0, 450, "super_stock"]]
+# text, reward
+const GOALS = [["Connect your first machine", 40], ["Own a battery", 80], ["Finish the first contract", 150], ["Have 6 live machines", 200], ["Hire a worker", 150], ["Reach contract level 4", 800]]
 const BED = Vector2(-10.2, 5.0)
 const GRID = Vector3(-4.3, 1.2, 6)
 
@@ -63,6 +65,13 @@ var aim_port = -1
 var first_port = -1
 var tree_pan = Vector2.ZERO
 var hired = false
+var amps = {} # wire index -> [kW, true if flowing from its first end]
+var pulses: MultiMeshInstance3D
+var pulse_t = 0.0
+var tree_zoom = 1.0
+var diff = 1
+var claimed = []
+var place_rot = 0.0
 var worker: Node3D
 var job_time = 0.0
 var aim = -3
@@ -375,6 +384,7 @@ func turbine(root: Node3D, big: bool) -> Node3D:
 func spawn(it: Dictionary) -> void:
 	var root = Node3D.new()
 	root.position = Vector3(it.x, 0, it.z)
+	root.rotation.y = it.get("rot", 0.0)
 	add_child(root)
 	var data = {"root": root}
 	var dark = Color("23292f")
@@ -708,7 +718,7 @@ func sockets(id: int) -> int:
 	var k = item(id).k
 	if k.ends_with("battery"):
 		return 10
-	return 6 if k == "bigpole" else (2 if k == "pole" else 1)
+	return 15 if k == "bigpole" else (8 if k == "pole" else 1)
 
 func used(id: int) -> int:
 	return cables.filter(func(c): return c[0] == id or c[1] == id).size()
@@ -727,6 +737,7 @@ func redraw() -> void:
 	wire_nodes = []
 	aimed_wire = -1
 	var taken = {}
+	var pairs = {}
 	for c in cables:
 		var ends = []
 		for e in 2:
@@ -738,8 +749,15 @@ func redraw() -> void:
 				if port < 0:
 					port = taken.get(id, 0) % 3
 					taken[id] = taken.get(id, 0) + 1
-				at.x += (port - 1) * 0.65
+				at += Vector3((port - 1) * 0.65, 0, 0).rotated(Vector3.UP, it.get("rot", 0.0))
 			ends.append(at)
+		var pair = "%d:%d" % [min(c[0], c[1]), max(c[0], c[1])]
+		var same = pairs.get(pair, 0)
+		pairs[pair] = same + 1
+		if same > 0:
+			var side = (ends[1] - ends[0]).cross(Vector3.UP).normalized() * 0.16 * ((same + 1) / 2) * (1 if same % 2 else -1)
+			ends[0] += side
+			ends[1] += side
 		wire_ends.append(ends)
 		wire_nodes.append(null)
 		var m = Cable.build(ends[0], ends[1])
@@ -760,7 +778,7 @@ func field(c: Array, i: int, d):
 func port_pos(id: int, port: int) -> Vector3:
 	var p = spot(id)
 	if id >= 0 and item(id).k == "bigpole":
-		p.x += (port - 1) * 0.65
+		p += Vector3((port - 1) * 0.65, 0, 0).rotated(Vector3.UP, item(id).get("rot", 0.0))
 	return p
 
 func port_used(id: int, port: int) -> int:
@@ -788,9 +806,9 @@ func markers() -> void:
 			ports.append([at, id, p if big else -1])
 			if mode != "cable":
 				continue
-			var full = port_used(id, p) >= 2 if big else used(id) >= sockets(id)
+			var full = port_used(id, p) >= 5 if big else used(id) >= sockets(id)
 			var l = Label3D.new()
-			l.text = "O"
+			l.text = "O\n%d/%d" % ([port_used(id, p), 5] if big else [used(id), sockets(id)])
 			l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 			l.no_depth_test = true
 			l.font_size = 96
@@ -864,6 +882,7 @@ func start_place(k: String) -> void:
 		return
 	placing = k
 	mode = "place"
+	place_rot = 0.0
 	var b = BoxMesh.new()
 	b.size = Vector3(0.4, 3, 0.4) if k.ends_with("pole") else Vector3(2.4, 1.4, 2.0)
 	ghost = mesh(b, shader("res://shaders/placement_ghost.gdshader"), Vector3.ZERO)
@@ -880,6 +899,13 @@ func start_place(k: String) -> void:
 		var f = mesh(foot, taken, Vector3(it.x, 0.09, it.z), ghost)
 		f.top_level = true
 		f.position = Vector3(it.x, 0.09, it.z)
+	var yellow = Color("ffd23f")
+	var base_y = 0.9 if not k.ends_with("pole") else 1.5
+	box(Vector3(0.16, 0.16, 2.6), yellow, Vector3(0, base_y, 0.5), ghost)
+	for side in [-1, 1]:
+		box(Vector3(0.14, 0.14, 0.8), yellow, Vector3(side * 0.25, base_y, 1.6), ghost).rotation.y = -side * 0.7
+	if k.ends_with("pole"):
+		box(Vector3(1.8, 0.14, 0.14), yellow, Vector3(0, base_y, 0), ghost)
 	note = "Stand at the shore, face the sea, tap PLACE." if k == "hydro" else "Look where you want it, then tap PLACE."
 
 ## A drone lowers a newly bought machine from the sky, then flies away.
@@ -928,7 +954,7 @@ func place() -> void:
 		return
 	var p = ahead()
 	money -= SHOP[placing][0]
-	var it = {"id": next_id, "k": placing, "x": p.x, "z": p.z, "dirt": 0.0, "lvl": 1}
+	var it = {"id": next_id, "k": placing, "x": p.x, "z": p.z, "dirt": 0.0, "lvl": 1, "rot": place_rot}
 	next_id += 1
 	items.append(it)
 	spawn(it)
@@ -945,14 +971,16 @@ func link() -> void:
 	if first == -3:
 		first = aim
 		first_port = aim_port
-		note = "From %s. Walk to the other end and tap LINK." % title(first)
+		note = "From %s. Now tap the other end (tap this one again to cancel)." % title(first)
 		return
 	var a = spot(first)
 	var b = spot(aim)
-	if first == aim:
-		note = "Pick a different second end."
-	elif used(first) >= sockets(first) or used(aim) >= sockets(aim) or (first_port >= 0 and port_used(first, first_port) >= 2) or (aim_port >= 0 and port_used(aim, aim_port) >= 2):
-		note = "No free socket there. Batteries take 10, triple pole 3 in + 1 out."
+	if first == aim and (first_port < 0 or first_port == aim_port):
+		note = "Cancelled."
+		first = -3
+		return
+	elif used(first) >= sockets(first) or used(aim) >= sockets(aim) or (first_port >= 0 and port_used(first, first_port) >= 5) or (aim_port >= 0 and port_used(aim, aim_port) >= 5):
+		note = "No free socket there. Single pole 8, triple pole 5 per point, battery 10, machine 1."
 	elif Vector2(a.x - b.x, a.z - b.z).length() > reach():
 		note = "Too far: max %d m. Put a pole in between." % int(reach())
 	elif span([first, aim]) > get(CABLES[kind][3]):
@@ -964,7 +992,7 @@ func link() -> void:
 		chirp(880.0, 0.25)
 		note = "Connected and LIVE." if live.has(aim) else "Linked, but no path to the grid box yet."
 		save_game()
-	first = -3
+		first = -3
 
 func remove_all(id: int) -> void:
 	for c in cables:
@@ -1052,8 +1080,8 @@ func buy_part(j: int) -> void:
 		return
 	var n = PARTS[it.k.replace("big", "")][j][0]
 	var lv = part(it, n)
-	if lv >= 3:
-		note = "That part is already at level 3."
+	if lv >= 5:
+		note = "That part is already at level 5."
 	elif money < part_cost(it, lv):
 		note = "You need $%d." % part_cost(it, lv)
 	else:
@@ -1115,36 +1143,48 @@ func pick_wire() -> void:
 	wire_mark.visible = aimed_wire >= 0
 	wire_mark.position = spot_at
 	if aimed_wire >= 0 and aimed_wire < cables.size():
-		wire_mark.text = "FIX" if field(cables[aimed_wire], 5, false) else "X"
+		wire_mark.text = "FIX" if field(cables[aimed_wire], 5, false) else "X  %d kW" % int(amps.get(aimed_wire, [0])[0])
 
 ## Sends each machine's power along the wires to the grid box. A wire over its
 ## limit turns red and the extra is lost.
 func flow(made: Dictionary) -> float:
 	var boost = 2.0 if "grid2" in skills else (1.5 if "grid1" in skills else 1.0)
 	var order = [-1]
-	var parent = {}
+	var dist = {-1: 0}
 	var head = 0
 	while head < order.size():
 		var id = order[head]
 		head += 1
-		for i in cables.size():
-			var c = cables[i]
+		for c in cables:
 			if field(c, 5, false) or (c[0] != id and c[1] != id):
 				continue
 			var other = c[1] if c[0] == id else c[0]
-			if other != -1 and not parent.has(other):
-				parent[other] = [id, i]
+			if not dist.has(other):
+				dist[other] = dist[id] + 1
 				order.append(other)
 	var loads = {}
 	var now = {}
+	amps = {}
 	for k in range(order.size() - 1, 0, -1):
 		var id = order[k]
 		var total = loads.get(id, 0.0) + made.get(id, 0.0)
-		var limit = CABLES[field(cables[parent[id][1]], 2, 0)][1] * boost
-		if total > limit:
-			now[parent[id][1]] = true
-			total = limit
-		loads[parent[id][0]] = loads.get(parent[id][0], 0.0) + total
+		var ways = []
+		for n in cables.size():
+			var c = cables[n]
+			if field(c, 5, false) or (c[0] != id and c[1] != id):
+				continue
+			var other = c[1] if c[0] == id else c[0]
+			if dist.get(other, 9999) == dist[id] - 1:
+				ways.append([n, other])
+		for w in ways:
+			var share = total / ways.size()
+			var limit = CABLES[field(cables[w[0]], 2, 0)][1] * boost
+			if share > limit:
+				now[w[0]] = true
+				share = limit
+			loads[w[1]] = loads.get(w[1], 0.0) + share
+			if share > 0.1:
+				amps[w[0]] = [share, cables[w[0]][0] == id]
 	if now != red:
 		red = now
 	for i in wire_nodes.size():
@@ -1173,7 +1213,13 @@ func button(id: String, text: String, x: float, y: float, w: float, h: float) ->
 	b.size = Vector2(w, h)
 	b.text = text
 	b.clip_text = true
-	b.add_theme_font_size_override("font_size", 24)
+	b.add_theme_font_size_override("font_size", 22)
+	var style = StyleBoxFlat.new()
+	style.bg_color = Color(0.07, 0.22, 0.27, 0.92)
+	style.border_color = Color("35c2a8")
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(12)
+	b.add_theme_stylebox_override("normal", style)
 	layer.add_child(b)
 	buttons[id] = b
 
@@ -1182,7 +1228,13 @@ func build_hud() -> void:
 	add_child(layer)
 	hud = Label.new()
 	hud.position = Vector2(20, 14)
-	hud.add_theme_font_size_override("font_size", 26)
+	hud.add_theme_font_size_override("font_size", 21)
+	var panel = StyleBoxFlat.new()
+	panel.bg_color = Color(0.03, 0.09, 0.12, 0.7)
+	panel.set_corner_radius_all(10)
+	panel.set_content_margin_all(10)
+	hud.add_theme_stylebox_override("normal", panel)
+	hud.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hud.add_theme_constant_override("outline_size", 8)
 	hud.add_theme_color_override("font_outline_color", Color.BLACK)
 	layer.add_child(hud)
@@ -1195,6 +1247,8 @@ func rebuild() -> void:
 	buttons = {}
 	var size = get_viewport().get_visible_rect().size
 	var x = size.x - 260
+	hud.size = Vector2(size.x - 300, 0)
+	hud.self_modulate.a = 0.0 if mode == "phone" else 1.0
 	if mode == "phone":
 		var bg = ColorRect.new()
 		bg.color = Color(0.04, 0.1, 0.13, 0.96)
@@ -1217,25 +1271,29 @@ func rebuild() -> void:
 		elif tab == "skills":
 			var centre = Vector2(size.x / 2, 390) + tree_pan
 			var window = Rect2(left, 205, 800, 385)
-			for b in BRANCHES.size():
-				var dir = Vector2.from_angle(b * TAU / BRANCHES.size())
+			var colors = [Color("e0b04a"), Color("5fc96b"), Color("4aa8e8"), Color("9fd8ff"), Color("c77dff"), Color("ff8f5a"), Color("3fd6c0"), Color("ff6a6a"), Color("f2e15a"), Color("ff9ecb")]
+			for br in BRANCHES.size():
+				var dir = Vector2.from_angle(br * TAU / BRANCHES.size())
 				var prev = centre
-				var done = true
-				for j in BRANCHES[b].size():
-					var k = BRANCHES[b][j]
+				for j in BRANCHES[br].size():
+					var k = BRANCHES[br][j]
 					var sk = skill(k)
-					var at = centre + dir * (150.0 + j * 135.0)
+					var at = centre + dir * (170.0 + j * 140.0) * tree_zoom
+					var colour = colors[br % colors.size()]
 					if window.has_point(prev) and window.has_point(at):
 						var line = Line2D.new()
-						line.width = 5
-						line.default_color = Color("35c2a8") if k in skills else Color("3a5560")
+						line.width = 6 if k in skills else 3
+						line.default_color = colour if k in skills else colour.darkened(0.55)
 						line.points = PackedVector2Array([prev, at])
 						layer.add_child(line)
-					if window.grow(-40).has_point(at):
-						button("skill:" + k, sk[3] + ("\nDONE" if k in skills else "\n$%d" % sk[0]), at.x - 58, at.y - 36, 116, 72)
-						buttons["skill:" + k].modulate = Color("6dffc0") if k in skills else (Color.WHITE if done else Color(0.45, 0.45, 0.5))
+					var half = Vector2(60, 38) * tree_zoom
+					if window.grow(-30).has_point(at):
+						button("skill:" + k, sk[3] + ("\nDONE" if k in skills else "\n$%d" % sk[0]), at.x - half.x, at.y - half.y, half.x * 2, half.y * 2)
+						var open = sk[1] == "" or sk[1] in skills
+						buttons["skill:" + k].modulate = colour if k in skills else (Color.WHITE if open else Color(0.4, 0.4, 0.45))
+						buttons["skill:" + k].add_theme_font_size_override("font_size", int(21 * tree_zoom))
 					prev = at
-					done = k in skills
+			button("zoom", "ZOOM", left + 700, 210, 100, 60)
 			if sel != "":
 				button("learn", "%s: %s  |  RESEARCH $%d" % [skill(sel)[3], skill(sel)[2], skill(sel)[0]], left, 600, 800, 85)
 			else:
@@ -1246,14 +1304,18 @@ func rebuild() -> void:
 				var plist = PARTS[it.k.replace("big", "")]
 				for j in plist.size():
 					var lv = part(it, plist[j][0])
-					var price = "MAX" if lv >= 3 else "$%d" % part_cost(it, lv)
-					button("part:%d" % j, "%s: %s  Lv %d/3   %s" % [NAMES[it.k], plist[j][0], lv, price], left, 230 + j * 100, 800, 86)
+					var price = "MAX" if lv >= 5 else "$%d" % part_cost(it, lv)
+					button("part:%d" % j, "%s: %s  Lv %d/5   %s" % [NAMES[it.k], plist[j][0], lv, price], left, 230 + j * 100, 800, 86)
 		elif tab == "setup":
 			var names = ["LOW", "MEDIUM", "HIGH"]
 			for q in 3:
-				button("q:%d" % q, ("> " if q == gfx else "") + "GRAPHICS " + names[q], left, 230 + q * 90, 800, 80)
-			button("sound", "SOUND: " + ("ON" if sound else "OFF"), left, 500, 800, 80)
+				button("q:%d" % q, ("> " if q == gfx else "") + names[q] + " GFX", left + q * 268, 230, 260, 80)
+				button("diff:%d" % q, ("> " if q == diff else "") + ["EASY", "NORMAL", "HARD"][q], left + q * 268, 320, 260, 80)
+			button("sound", "SOUND: " + ("ON" if sound else "OFF"), left, 410, 800, 80)
+			button("tab:help", "HOW TO PLAY", left, 500, 800, 80)
 			button("reset", "TAP AGAIN TO ERASE" if confirm_reset else "NEW GAME", left, 600, 800, 80)
+		elif tab == "help":
+			button("none", "1. Hold PEDAL at the bicycle to earn money.\n2. PHONE > Shop, buy a machine. ROTATE, then PLACE.\n3. CABLE: tap one green O, then another.\n4. Power must reach the grid box on the house.\n5. Supply the city for 24 h without a break.\n6. Wash, repair and refuel. Orange wire = broken.\n7. Easy mode has no broken wires.", left, 215, 800, 420)
 		else:
 			graph(left, 540)
 			var count = 0
@@ -1266,7 +1328,7 @@ func rebuild() -> void:
 	plus.add_theme_font_size_override("font_size", 40)
 	plus.position = size / 2 - Vector2(12, 28)
 	layer.add_child(plus)
-	var list = {"walk": ["act", "upg", "cable", "phone", "lamp"], "place": ["place", "cancel"], "cable": ["link", "wire", "type", "unlink", "sell", "done"]}[mode]
+	var list = {"walk": ["act", "upg", "cable", "phone", "lamp"], "place": ["place", "rotate", "cancel"], "cable": ["link", "wire", "type", "unlink", "sell", "done"]}[mode]
 	var n = 0
 	for id in list:
 		button(id, "CUT / FIX" if id == "wire" else (CABLES[kind][0].to_upper() + " CABLE" if id == "type" else id.to_upper()), x, 120 + n * 98, 240, 88)
@@ -1316,6 +1378,9 @@ func press(k: String, id: int) -> void:
 	elif k == "done":
 		mode = "walk"
 		redraw()
+	elif k == "zoom":
+		tree_zoom = 0.6 if tree_zoom > 0.9 else 1.0
+		tree_pan = Vector2.ZERO
 	elif k == "type":
 		kind = (kind + 1) % 3
 		note = "%s cable: up to %d kW. You have %d m." % [CABLES[kind][0], int(CABLES[kind][1]), int(get(CABLES[kind][3]))]
@@ -1360,6 +1425,15 @@ func press(k: String, id: int) -> void:
 		return
 	elif k == "place":
 		place()
+	elif k == "rotate":
+		place_rot = fposmod(place_rot + PI / 4, TAU)
+		ghost.rotation.y = place_rot
+		ghost.get_child(0).rotation.y = -place_rot
+		note = "Rotated to %d degrees." % int(round(rad_to_deg(place_rot)))
+		return
+	elif k.begins_with("diff:"):
+		diff = int(k.substr(5))
+		save_game()
 	elif k == "cancel":
 		end_place()
 	elif k == "lamp":
@@ -1494,7 +1568,7 @@ func _process(delta: float) -> void:
 	for it in items:
 		var before = gen
 		var boost = (1.0 + 0.4 * (it.lvl - 1)) * (1.0 + 0.15 * bonus(it, "out"))
-		var care = 1.0 - 0.2 * bonus(it, "care")
+		var care = (1.0 - 0.2 * bonus(it, "care")) * [0.5, 1.0, 1.4][diff]
 		var on = live.has(it.id)
 		if it.k == "solar":
 			it.dirt = minf(1.0, it.dirt + dh * care * (0.004 if "solar2" in skills else 0.014))
@@ -1531,7 +1605,7 @@ func _process(delta: float) -> void:
 		elif outside >= 20.0:
 			it["start"] = it.get("start", 0.0) + dh * 0.5
 
-	if cables.size() > 2 and randf() < dh * (0.03 if "tough1" in skills else 0.06):
+	if cables.size() > 2 and randf() < dh * [0.0, 1.0, 2.0][diff] * (0.03 if "tough1" in skills else 0.06):
 		var pick = randi_range(1, cables.size() - 1)
 		var c = cables[pick]
 		while c.size() < 6:
@@ -1544,6 +1618,7 @@ func _process(delta: float) -> void:
 	work(delta, dh)
 	gen = flow(made)
 	pick_wire()
+	show_current(delta)
 
 	var need = 40.0 * pow(2, level)
 	var supply = minf(gen, need)
@@ -1582,7 +1657,7 @@ func _process(delta: float) -> void:
 	store = 0.0
 	for c in cells:
 		store += c.charge
-	money += supply * dh * 0.35 * (1.15 if "pay1" in skills else 1.0) * (1.15 if "pay2" in skills else 1.0)
+	money += supply * dh * 0.35 * [1.7, 1.0, 0.75][diff] * (1.15 if "pay1" in skills else 1.0) * (1.15 if "pay2" in skills else 1.0)
 	if supply >= need - 0.01:
 		streak += dh
 		if streak >= 24.0:
@@ -1606,7 +1681,7 @@ func _process(delta: float) -> void:
 	var seen = ""
 	if aim != -3:
 		seen = "Looking at: %s (%s)" % [title(aim), "live" if live.has(aim) else "not connected"]
-	hud.text = "$%d   %02d:00\nContract: %.0f / %.0f kW for %.1f / 24 h\nBuilt %d/%d | Cable %d m | NEXT: %s\n%s\n%s" % [int(money), int(sky_ctl.hour), supply, need, streak, built(), build_limit(), int(get(CABLES[kind][3])), goal(supply, need), note, seen]
+	hud.text = "$%d   %02d:00\nContract: %.0f / %.0f kW for %.1f / 24 h\nBuilt %d/%d | Cable %d m | NEXT: %s\n%s\n%s" % [int(money), int(sky_ctl.hour), supply, need, streak, built(), build_limit(), int(get(CABLES[kind][3])), goal(supply, need) + "\nMission: " + mission(), note, seen]
 	if buttons.has("act"):
 		buttons.act.visible = near != -1
 		buttons.upg.visible = near >= 0
@@ -1667,6 +1742,7 @@ func feedback(delta: float, supply: float, need: float, dh: float) -> void:
 	tick += delta
 	if tick >= 1.0:
 		tick = 0.0
+		check_goals()
 		history.append(Vector2(supply, need))
 		if history.size() > 60:
 			history.pop_front()
@@ -1696,6 +1772,57 @@ func battery_cap(it: Dictionary) -> float:
 
 func battery_rate(it: Dictionary) -> float:
 	return SHOP[it.k][1] * (1.0 + 0.4 * (it.lvl - 1)) * (1.0 + 0.3 * bonus(it, "rate")) * (1.5 if "batt2" in skills else 1.0)
+
+## Glowing dots travel along every wire that is carrying power.
+func show_current(delta: float) -> void:
+	if pulses == null:
+		var ball = SphereMesh.new()
+		ball.radius = 0.09
+		ball.height = 0.18
+		ball.radial_segments = 6
+		ball.rings = 3
+		var mm = MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = ball
+		mm.instance_count = 600
+		pulses = MultiMeshInstance3D.new()
+		pulses.multimesh = mm
+		var m = StandardMaterial3D.new()
+		m.albedo_color = Color("ffe23a")
+		m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		pulses.material_override = m
+		add_child(pulses)
+	pulse_t = fposmod(pulse_t + delta * 0.45, 1.0)
+	var n = 0
+	for i in amps:
+		if i >= wire_ends.size():
+			continue
+		for j in 4:
+			if n >= 600:
+				break
+			var t = fposmod(pulse_t + j * 0.25, 1.0)
+			if not amps[i][1]:
+				t = 1.0 - t
+			var p = wire_ends[i][0].lerp(wire_ends[i][1], t) + Vector3.DOWN * 1.4 * t * (1.0 - t)
+			pulses.multimesh.set_instance_transform(n, Transform3D(Basis(), p))
+			n += 1
+	pulses.multimesh.visible_instance_count = n
+
+func check_goals() -> void:
+	var on = items.filter(func(i): return live.has(i.id) and not i.k.ends_with("pole")).size()
+	var met = [on >= 1, items.any(func(i): return i.k.ends_with("battery")), level >= 1, on >= 6, hired, level >= 3]
+	for g in GOALS.size():
+		if met[g] and not g in claimed:
+			claimed.append(g)
+			money += GOALS[g][1]
+			note = "Mission done: %s. +$%d" % GOALS[g]
+			chirp(1000.0, 0.4)
+
+func mission() -> String:
+	for g in GOALS.size():
+		if not g in claimed:
+			return "%s (+$%d)" % GOALS[g]
+	return "All done!"
 
 func skill(k: String) -> Array:
 	return NEW_SKILLS[k] if NEW_SKILLS.has(k) else SKILLS[k]
@@ -1787,6 +1914,18 @@ func selftest() -> void:
 	press("hire", 0)
 	hired = true
 	press("type", 0)
+	press("diff:1", 0)
+	mode = "phone"
+	press("tab:skills", 0)
+	press("zoom", 0)
+	show_current(0.1)
+	press("tab:help", 0)
+	press("tab:setup", 0)
+	start_place("bigpole")
+	press("rotate", 0)
+	press("cancel", 0)
+	mode = "walk"
+	check_goals()
 	press("cable", 0)
 	press("done", 0)
 	for t in ["shop", "skills", "stats", "setup"]:
@@ -1841,7 +1980,7 @@ func selftest() -> void:
 	feedback(9.0, 10.0, 40.0, 1.0)
 	print("SELFTEST DONE")
 
-const KEYS = ["thick_stock", "super_stock", "hired", "cable_stock", "gfx", "sound", "money", "level", "streak", "store", "items", "cables", "skills", "next_id"]
+const KEYS = ["diff", "claimed", "thick_stock", "super_stock", "hired", "cable_stock", "gfx", "sound", "money", "level", "streak", "store", "items", "cables", "skills", "next_id"]
 
 func save_game() -> void:
 	save_t = 0.0
