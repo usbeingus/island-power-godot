@@ -17,6 +17,8 @@ const BRANCHES = [["build1", "build2", "build3", "build4"], ["pedal1", "pedal2",
 const CABLES = [["Thin", 150.0, 40, "cable_stock"], ["Thick", 400.0, 150, "thick_stock"], ["Super", 1500.0, 450, "super_stock"]]
 # text, reward
 const GOALS = [["Connect your first machine", 40], ["Own a battery", 80], ["Finish the first contract", 150], ["Have 6 live machines", 200], ["Hire a worker", 150], ["Reach contract level 4", 800]]
+const BAY = 1.33 # angle of the sheltered bay with the jetty
+const PATHS = [[Vector2(-7, 11), Vector2(4, 20), Vector2(9, 34), Vector2(13, 49)], [Vector2(-3, 10), Vector2(-16, -6), Vector2(-32, -20)], [Vector2(0, 8), Vector2(9, -14), Vector2(3, -38)]]
 const BED = Vector2(-10.2, 5.0)
 const GRID = Vector3(-4.3, 1.2, 6)
 
@@ -180,6 +182,15 @@ func _ready() -> void:
 	cable_root = Node3D.new()
 	add_child(cable_root)
 	for it in items:
+		# move machines from an older island back onto land, and pumps into water
+		var at = Vector2(it.x, it.z)
+		var edge = shore(at.angle())
+		if it.k == "hydro":
+			at = at.normalized() * (edge + 3.0)
+		else:
+			at = at.limit_length(edge - 5.0)
+		it.x = at.x
+		it.z = at.y
 		spawn(it)
 	redraw()
 	build_hud()
@@ -224,13 +235,13 @@ func build_world() -> void:
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var patch = FastNoiseLite.new()
 	patch.frequency = 0.06
-	for x in range(-56, 56, 2):
-		for z in range(-56, 56, 2):
-			if Vector2(x + 1, z + 1).length() > 56:
+	for x in range(-66, 66, 2):
+		for z in range(-66, 66, 2):
+			if Vector2(x + 1, z + 1).length() > shore_at(x + 1, z + 1) - 3.0:
 				continue
 			for o in [Vector2(0, 0), Vector2(2, 0), Vector2(0, 2), Vector2(2, 0), Vector2(2, 2), Vector2(0, 2)]:
 				var p = Vector2(x, z) + o
-				st.set_color(Color(clampf(0.5 + patch.get_noise_2d(p.x, p.y), 0, 1), 0, 0))
+				st.set_color(Color(0.0 if near_path(p) else clampf(0.5 + patch.get_noise_2d(p.x, p.y), 0, 1), 0, 0))
 				st.set_normal(Vector3.UP)
 				st.add_vertex(Vector3(p.x, 0, p.y))
 	var ground = Shader.new()
@@ -259,8 +270,13 @@ void fragment() {
 	gm.set_shader_parameter("grass_n", photo("grass_normal"))
 	gm.set_shader_parameter("noise", noise(blank, Color.WHITE))
 	mesh(st.commit(), gm, Vector3.ZERO)
-	var ocean = mesh(PlaneMesh.new(), shader("res://shaders/ocean.gdshader", {
-		"noise": noise(blank, Color.WHITE), "wave_normal": noise(blank, Color.WHITE, 0.03, true), "shore_radius": 58.5}), Vector3(0, -0.5, 0))
+	var sea = Shader.new()
+	sea.code = load("res://shaders/ocean.gdshader").code.replace("float d = length(wp.xz) - shore_radius;", "float a = atan(wp.z, wp.x); float b = atan(sin(a - 1.33), cos(a - 1.33)); float d = length(wp.xz) - (60.7 + 2.5 * sin(3.0 * a + 1.0) + 1.5 * sin(7.0 * a) - 10.0 * exp(-pow(b / 0.28, 2.0)));")
+	var water = ShaderMaterial.new()
+	water.shader = sea
+	water.set_shader_parameter("noise", noise(blank, Color.WHITE))
+	water.set_shader_parameter("wave_normal", noise(blank, Color.WHITE, 0.03, true))
+	var ocean = mesh(PlaneMesh.new(), water, Vector3(0, -0.5, 0))
 	var foliage = shader("res://shaders/foliage.gdshader")
 	for x in range(-48, 49, 16):
 		for z in range(-48, 49, 16):
@@ -269,6 +285,11 @@ void fragment() {
 			g.position = Vector3(x, 0, z)
 			g.add_to_group("grass")
 			add_child(g)
+			for i in g.multimesh.instance_count:
+				var t = g.multimesh.get_instance_transform(i)
+				var at = Vector2(g.position.x + t.origin.x, g.position.z + t.origin.z)
+				if near_path(at) or at.length() > shore(at.angle()) - 5.0:
+					g.multimesh.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ONE * 0.001), t.origin))
 	var q = Quality.new()
 	q.sun = sun
 	q.world_env = we
@@ -408,6 +429,34 @@ func windmill_model(root: Node3D) -> Node3D:
 	root.add_child(model)
 	return pivot
 
+## "Windmill, Low-Poly" by FLAREMEDIA, CC BY 4.0. Returns the part that spins.
+func big_windmill(root: Node3D) -> Node3D:
+	var path = "res://models/bigturbine.glb"
+	if not ResourceLoader.exists(path):
+		return null
+	var model: Node3D = load(path).instantiate()
+	var turn = model.find_child("Turn", true, false)
+	if turn == null:
+		model.free()
+		return null
+	var offset: Transform3D = turn.transform
+	var up = turn.get_parent()
+	while up != model:
+		offset = up.transform * offset
+		up = up.get_parent()
+	var pivot = Node3D.new()
+	pivot.position = Vector3(9.2, 756.1, 6.0)
+	model.add_child(pivot)
+	turn.get_parent().remove_child(turn)
+	turn.owner = null
+	pivot.add_child(turn)
+	turn.transform = pivot.transform.affine_inverse() * offset
+	var size = 0.018
+	model.scale = Vector3.ONE * size
+	model.position = Vector3(-8.4, 184.8, 76.8) * size
+	root.add_child(model)
+	return pivot
+
 func spawn(it: Dictionary) -> void:
 	var root = Node3D.new()
 	root.position = Vector3(it.x, 0, it.z)
@@ -431,8 +480,13 @@ func spawn(it: Dictionary) -> void:
 				cyl(0.09 - j * 0.015, 0.05, Color("7fc4cc"), Vector3(x, 2.96 + j * 0.07, 0), root)
 	elif it.k == "solar":
 		cyl(0.3, 0.12, Color("8b8f8c"), Vector3(0, 0.06, 0), root)
-		beam(Vector3.ZERO, Vector3(0, 1.3, 0), 0.08, steel, root)
-		beam(Vector3(0, 0.7, 0), Vector3(0, 1.1, -0.5), 0.035, steel, root)
+		if ResourceLoader.exists("res://models/solar_stand.glb"):
+			# stand from 'Solar Panel' by MrAkitoto, CC BY 4.0, simplified
+			var stand = load("res://models/solar_stand.glb").instantiate()
+			root.add_child(stand)
+			beam(Vector3(0, 1.2, 0), Vector3(0, 1.4, 0), 0.08, steel, root)
+		else:
+			beam(Vector3.ZERO, Vector3(0, 1.3, 0), 0.08, steel, root)
 		var p = PlaneMesh.new()
 		p.size = Vector2(3.2, 2.1)
 		var cells = noise(Color("0a1634"), Color("17347a"), 0.2)
@@ -446,7 +500,7 @@ func spawn(it: Dictionary) -> void:
 		bake(data.panel)
 		Wash.set_dirt(data.panel, it.dirt)
 	elif it.k.ends_with("turbine"):
-		var spin = windmill_model(root) if it.k == "turbine" else null
+		var spin = windmill_model(root) if it.k == "turbine" else big_windmill(root)
 		data.rotor = spin if spin else turbine(root, it.k == "bigturbine")
 	elif it.k.ends_with("battery") and ResourceLoader.exists("res://models/%s.glb" % it.k):
 		root.add_child(load("res://models/%s.glb" % it.k).instantiate())
@@ -605,16 +659,30 @@ func rock_mesh(seed_no: int) -> ArrayMesh:
 	st.generate_normals()
 	return st.commit()
 
-func coast(a: float) -> float:
-	return 63.0 + sin(a * 5.0) * 1.6 + sin(a * 11.0 + 2.0) * 0.9
+## Distance from the centre to the waterline in direction a.
+func shore(a: float) -> float:
+	var d = atan2(sin(a - BAY), cos(a - BAY))
+	return 61.0 + 2.5 * sin(3.0 * a + 1.0) + 1.5 * sin(7.0 * a) - 10.0 * exp(-pow(d / 0.28, 2.0))
+
+func shore_at(x: float, z: float) -> float:
+	return shore(atan2(z, x))
+
+func near_path(p: Vector2) -> bool:
+	for path in PATHS:
+		for i in path.size() - 1:
+			if p.distance_to(Geometry2D.get_closest_point_to_segment(p, path[i], path[i + 1])) < 1.5:
+				return true
+	return false
 
 func beach() -> void:
 	var st = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	for i in 96:
-		var a = i * TAU / 96
-		var b = (i + 1) * TAU / 96
-		var rings = [[54.0, 54.0, -0.03, Color("7b6544")], [57.5, 57.5, -0.3, Color("d9c28f")], [59.0, 59.0, -0.55, Color("a58c63")], [coast(a), coast(b), -1.6, Color("4f5a4a")]]
+	for i in 128:
+		var a = i * TAU / 128
+		var b = (i + 1) * TAU / 128
+		var sa = shore(a)
+		var sb = shore(b)
+		var rings = [[sa - 5.0, sb - 5.0, -0.03, Color("7b6544")], [sa - 1.5, sb - 1.5, -0.3, Color("d9c28f")], [sa, sb, -0.55, Color("a58c63")], [sa + 6.0, sb + 6.0, -1.7, Color("4f5a4a")]]
 		for j in 3:
 			var p = rings[j]
 			var q = rings[j + 1]
@@ -639,7 +707,7 @@ func nature() -> void:
 	var rocks = [[], [], []]
 	for i in 90: # boulders along the shore
 		var a = rng.randf() * TAU
-		var p = Vector3(cos(a), 0, sin(a)) * rng.randf_range(56.5, 62)
+		var p = Vector3(cos(a), 0, sin(a)) * (shore(a) + rng.randf_range(-2.0, 2.5))
 		p.y = -0.4
 		var s = rng.randf_range(0.3, 1.5)
 		rocks[i % 3].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.5, 0.9), s)), p))
@@ -649,6 +717,17 @@ func nature() -> void:
 			var p = Vector3(c.x + rng.randf_range(-4, 4), rng.randf_range(0, 1.5), c.y + rng.randf_range(-4, 4))
 			var s = rng.randf_range(1.5, 3.5)
 			rocks[i % 3].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.7, 1.4), s)), p))
+	for arc in [[2.4, 3.9], [-0.6, 0.4]]: # tall cliffs on the west and east
+		var a = arc[0]
+		var k = 0
+		while a < arc[1]:
+			var r = shore(a) - 1.0
+			var p = Vector3(cos(a) * r, 0.5, sin(a) * r)
+			var s = rng.randf_range(2.8, 4.5)
+			rocks[k % 3].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(1.2, 2.4), s)), p))
+			blocks.append([p.x, p.z, 3.5])
+			a += 0.075
+			k += 1
 	var shades = [Color("5d5a55"), Color("46433f"), Color("6e675c")]
 	for i in 3:
 		scatter(rock_mesh(i + 3), shades[i], rocks[i])
@@ -658,15 +737,16 @@ func nature() -> void:
 	var reeds = []
 	for i in 420:
 		var a = rng.randf() * TAU
-		var p = Vector3(cos(a), 0, sin(a)) * rng.randf_range(55, 58.5)
+		var p = Vector3(cos(a), 0, sin(a)) * (shore(a) - rng.randf_range(0.5, 4.0))
 		p.y = -0.25
 		pebbles.append(Transform3D(Basis().scaled(Vector3.ONE * rng.randf_range(0.05, 0.18)), p))
 		var g = Vector3(rng.randf_range(-42, 42), 0.18, rng.randf_range(-42, 42))
-		flowers[i % 2].append(Transform3D(Basis(), g))
+		if not near_path(Vector2(g.x, g.z)):
+			flowers[i % 2].append(Transform3D(Basis(), g))
 		if i < 14:
 			wood.append(Transform3D(Basis(Vector3.UP, a * 3) * Basis(Vector3.RIGHT, PI / 2), p))
 		if i < 160:
-			var r = Vector3(cos(a), 0, sin(a)) * rng.randf_range(51, 54.5)
+			var r = Vector3(cos(a), 0, sin(a)) * (shore(a) - rng.randf_range(4.5, 7.5))
 			reeds.append(Transform3D(Basis(Vector3(cos(a), 0, sin(a)), rng.randf_range(-0.3, 0.3)).scaled(Vector3.ONE * rng.randf_range(0.6, 1.3)), r + Vector3(0, 0.4, 0)))
 	scatter(rock_mesh(9), Color("8c8478"), pebbles)
 	var log_mesh = CylinderMesh.new()
@@ -692,7 +772,8 @@ func nature() -> void:
 	var leaves = []
 	for i in 30:
 		var a = i * 2.399
-		var p = Vector3(cos(a), 0, sin(a)) * rng.randf_range(34, 50)
+		var p = Vector3(cos(a), 0, sin(a)) 
+		p *= minf(rng.randf_range(34, 50), shore(atan2(p.z, p.x)) - 8.0)
 		trunks.append(Transform3D(Basis(), p + Vector3(0, 1.2, 0)))
 		for j in 5:
 			var o = Vector3(rng.randf_range(-1, 1), rng.randf_range(2.4, 4.0), rng.randf_range(-1, 1))
@@ -706,11 +787,14 @@ func nature() -> void:
 	scatter(rock_mesh(21), Color("2f5b27"), leaves)
 	var pier = Node3D.new() # wooden jetty
 	add_child(pier)
-	for i in 16:
-		box(Vector3(2.0, 0.12, 0.55), Color("7a5a38"), Vector3(14, -0.05, 55.5 + i * 0.62), pier)
+	var out = Vector3(cos(BAY), 0, sin(BAY))
+	var across = Vector3(-out.z, 0, out.x)
+	for i in 20:
+		var at = out * (shore(BAY) - 3.0 + i * 0.62)
+		box(Vector3(2.0, 0.12, 0.55), Color("7a5a38"), at + Vector3(0, -0.05, 0), pier).rotation.y = PI / 2 - BAY
 		if i % 4 == 0:
-			for x in [13.1, 14.9]:
-				cyl(0.13, 1.8, wood_color(), Vector3(x, -0.7, 55.5 + i * 0.62), pier)
+			for side in [-0.9, 0.9]:
+				cyl(0.13, 1.8, wood_color(), at + across * side + Vector3(0, -0.7, 0), pier)
 	bake(pier)
 
 func wood_color() -> Color:
@@ -876,9 +960,9 @@ func can_place() -> bool:
 	var p = ahead()
 	var r = Vector2(p.x, p.z).length()
 	if placing == "hydro":
-		if r < 57.5 or r > 63:
+		if r < shore_at(p.x, p.z) + 1.0 or r > shore_at(p.x, p.z) + 8.0:
 			return false
-	elif r > 53:
+	elif r > minf(53.0, shore_at(p.x, p.z) - 4.0):
 		return false
 	if p.x > -13.5 and p.x < -3 and p.z > 1.5 and p.z < 11.5:
 		return false
@@ -940,7 +1024,7 @@ func start_place(k: String) -> void:
 func deliver(it: Dictionary) -> void:
 	var root: Node3D = nodes[it.id].root
 	var ground = root.position.y
-	var heights = {"turbine": 10.5, "bigturbine": 17.5, "pole": 4.2, "bigpole": 4.2}
+	var heights = {"turbine": 10.5, "bigturbine": 24.0, "pole": 4.2, "bigpole": 4.2}
 	var top = heights.get(it.k, 3.2)
 	var drone = Node3D.new()
 	drone.position = Vector3(0, top, 0)
@@ -1343,7 +1427,7 @@ func rebuild() -> void:
 			button("tab:help", "HOW TO PLAY", left, 500, 800, 80)
 			button("reset", "TAP AGAIN TO ERASE" if confirm_reset else "NEW GAME", left, 600, 800, 80)
 		elif tab == "help":
-			button("none", "1. Hold PEDAL at the bicycle to earn money.\n2. PHONE > Shop, buy a machine. ROTATE, then PLACE.\n3. CABLE: tap one green O, then another.\n4. Power must reach the grid box on the house.\n5. Supply the city for 24 h without a break.\n6. Wash, repair and refuel. Orange wire = broken.\n7. Easy mode has no broken wires.\n\nModel: 'Windmill' by Ahmed Ishaq Alizai (HardWireStudio),\nsketchfab.com, CC BY 4.0. Resized for this game.", left, 215, 800, 420)
+			button("none", "1. Hold PEDAL at the bicycle to earn money.\n2. PHONE > Shop, buy a machine. ROTATE, then PLACE.\n3. CABLE: tap one green O, then another.\n4. Power must reach the grid box on the house.\n5. Supply the city for 24 h without a break.\n6. Wash, repair and refuel. Orange wire = broken.\n7. Easy mode has no broken wires.\n\nModel: 'Windmill' by Ahmed Ishaq Alizai (HardWireStudio),\nCC BY 4.0. 'Windmill, Low-Poly' by FLAREMEDIA, CC BY 4.0.\nSolar stand from 'Solar Panel' by MrAkitoto, CC BY 4.0.\nAll from sketchfab.com; resized or simplified.", left, 215, 800, 420)
 		else:
 			graph(left, 540)
 			var count = 0
@@ -1556,8 +1640,9 @@ func _process(delta: float) -> void:
 	for b in blocks:
 		if Vector2(p.x - b[0], p.z - b[1]).length() < b[2]:
 			p = cam.position
-	var flat = Vector2(p.x, p.z).limit_length(63.0)
-	cam.position = Vector3(flat.x, 1.7 - clampf((flat.length() - 55.0) * 0.14, 0.0, 0.9), flat.y)
+	var edge = shore_at(p.x, p.z)
+	var flat = Vector2(p.x, p.z).limit_length(edge + 5.0)
+	cam.position = Vector3(flat.x, 1.7 - clampf((flat.length() - (edge - 4.0)) * 0.14, 0.0, 0.9), flat.y)
 
 	var facing = Vector2(-sin(yaw), -cos(yaw))
 	var aimed = port_at(get_viewport().get_visible_rect().size / 2, 110.0) if mode == "cable" else []
@@ -1601,8 +1686,9 @@ func _process(delta: float) -> void:
 		if it.k == "solar":
 			it.dirt = minf(1.0, it.dirt + dh * care * (0.004 if "solar2" in skills else 0.014))
 			Wash.set_dirt(nodes[it.id].panel, it.dirt)
+			aim_panel(it, delta)
 			if on:
-				gen += SHOP.solar[1] * boost * sun_power * (1.0 - it.dirt * 0.6) * (1.3 if "solar1" in skills else 1.0) * (1.3 if "solar3" in skills else 1.0)
+				gen += SHOP.solar[1] * boost * pow(sun_power, 1.0 / (1.0 + 0.4 * part(it, "Tracker"))) * (1.0 - it.dirt * 0.6) * (1.3 if "solar1" in skills else 1.0) * (1.3 if "solar3" in skills else 1.0)
 		elif it.k.ends_with("turbine"):
 			it.dirt = minf(1.0, it.dirt + dh * care * 0.007)
 			nodes[it.id].rotor.rotation.z += delta * sky_ctl.wind * 4.0
@@ -1835,6 +1921,25 @@ func show_current(delta: float) -> void:
 			pulses.multimesh.set_instance_transform(n, Transform3D(Basis(), p))
 			n += 1
 	pulses.multimesh.visible_instance_count = n
+
+## Tracker Lv 1-2 turns east to west. Lv 3+ also tilts to face the sun directly.
+func aim_panel(it: Dictionary, delta: float) -> void:
+	var lv = part(it, "Tracker")
+	if lv == 0:
+		return
+	var panel: Node3D = nodes[it.id].panel
+	var rest = Vector3.UP.rotated(Vector3.RIGHT, 0.55)
+	var want = rest
+	var a = (sky_ctl.hour - 6.0) / 24.0 * TAU
+	if sin(a) > 0.0:
+		var sun_dir = Vector3(cos(a), sin(a), 0.35).normalized().rotated(Vector3.UP, -it.get("rot", 0.0))
+		if lv < 3:
+			var side = Vector3(cos(a), maxf(sin(a), 0.0), 0.0).rotated(Vector3.UP, -it.get("rot", 0.0))
+			want = Vector3(side.x, maxf(side.y, 0.55), rest.z * 0.6 + side.z).normalized()
+		else:
+			want = Vector3(sun_dir.x, maxf(sun_dir.y, 0.55), sun_dir.z).normalized()
+	var turn = Basis(Quaternion(Vector3.UP, want))
+	panel.basis = panel.basis.orthonormalized().slerp(turn, minf(1.0, delta * 0.6 * lv))
 
 func check_goals() -> void:
 	var on = items.filter(func(i): return live.has(i.id) and not i.k.ends_with("pole")).size()
