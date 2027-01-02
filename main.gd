@@ -1343,7 +1343,7 @@ func rebuild() -> void:
 			button("tab:help", "HOW TO PLAY", left, 500, 800, 80)
 			button("reset", "TAP AGAIN TO ERASE" if confirm_reset else "NEW GAME", left, 600, 800, 80)
 		elif tab == "help":
-			button("none", "1. Hold PEDAL at the bicycle to earn money.\n2. PHONE > Shop, buy a machine. ROTATE, then PLACE.\n3. CABLE: tap one green O, then another.\n4. Power must reach the grid box on the house.\n5. Supply the city for 24 h without a break.\n6. Wash, repair and refuel. Orange wire = broken.\n7. Easy mode has no broken wires.\n\nModel: "Windmill" by Ahmed Ishaq Alizai (HardWireStudio),\nsketchfab.com, CC BY 4.0. Resized for this game.", left, 215, 800, 420)
+			button("none", "1. Hold PEDAL at the bicycle to earn money.\n2. PHONE > Shop, buy a machine. ROTATE, then PLACE.\n3. CABLE: tap one green O, then another.\n4. Power must reach the grid box on the house.\n5. Supply the city for 24 h without a break.\n6. Wash, repair and refuel. Orange wire = broken.\n7. Easy mode has no broken wires.\n\nModel: 'Windmill' by Ahmed Ishaq Alizai (HardWireStudio),\nsketchfab.com, CC BY 4.0. Resized for this game.", left, 215, 800, 420)
 		else:
 			graph(left, 540)
 			var count = 0
