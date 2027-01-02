@@ -5,8 +5,8 @@ const Grass = preload("res://scripts/world/grass_chunk.gd")
 const Quality = preload("res://scripts/world/quality.gd")
 const Cable = preload("res://scripts/world/cable_mesh.gd")
 const Wash = preload("res://scripts/world/solar_wash.gd")
-const SHOP = {"pole": [30, 0.0], "bigpole": [80, 0.0], "solar": [120, 30.0], "turbine": [250, 40.0], "bigturbine": [700, 120.0], "battery": [200, 40.0], "bigbattery": [600, 120.0], "generator": [350, 60.0], "hydro": [450, 50.0], "reactor": [2500, 250.0]}
-const NAMES = {"pole": "Single pole", "bigpole": "Triple pole", "solar": "Solar panel", "turbine": "Small windmill", "bigturbine": "Big windmill", "battery": "Small battery", "bigbattery": "Big battery", "generator": "Fuel generator", "hydro": "Hydro pump", "reactor": "Microreactor"}
+const SHOP = {"pole": [30, 0.0], "bigpole": [80, 0.0], "solar": [120, 30.0], "turbine": [250, 40.0], "bigturbine": [700, 120.0], "battery": [200, 40.0], "bigbattery": [600, 120.0], "generator": [350, 60.0], "hydro": [450, 50.0], "reactor": [2500, 250.0], "sixpole": [160, 0.0]}
+const NAMES = {"pole": "Single pole", "bigpole": "Triple pole", "solar": "Solar panel", "turbine": "Small windmill", "bigturbine": "Big windmill", "battery": "Small battery", "bigbattery": "Big battery", "generator": "Fuel generator", "hydro": "Hydro pump", "reactor": "Microreactor", "sixpole": "6-pole"}
 # cost, needs, description, short name, column, row
 const SKILLS = {"pedal1": [50, "", "Pedal +15 kW", "Chain", 0, 0], "pedal2": [120, "pedal1", "Pedal +15 kW", "Flywheel", 0, 1], "pedal3": [250, "pedal2", "Pedal +25 kW", "Pro bike", 0, 2], "solar1": [200, "", "Solar +30%", "Cells", 1, 0], "solar2": [350, "solar1", "Dirt builds 70% slower", "Coating", 1, 1], "wind1": [300, "", "Windmills +30%", "Blades", 2, 0], "wind2": [600, "wind1", "Windmills another +30%", "Gearbox", 2, 1], "batt1": [250, "", "Battery storage x2", "Deep cell", 3, 0], "batt2": [450, "batt1", "Battery power +50%", "Inverter", 3, 1], "cable1": [150, "", "Cables reach 22 m", "Cable", 4, 0], "fuel1": [300, "", "Generator uses half the fuel", "Injector", 5, 0], "grid1": [500, "cable1", "Cables carry 400 kW", "Thick grid", 4, 1], "grid2": [1500, "grid1", "Cables carry 1000 kW", "Super grid", 4, 2], "hydro1": [400, "", "Hydro +40%", "Turbine", 5, 1]}
 # walls of the house: centre x, centre z, half width, half depth
@@ -19,6 +19,10 @@ const CABLES = [["Thin", 150.0, 40, "cable_stock"], ["Thick", 400.0, 150, "thick
 const GOALS = [["Connect your first machine", 40], ["Own a battery", 80], ["Finish the first contract", 150], ["Have 6 live machines", 200], ["Hire a worker", 150], ["Reach contract level 4", 800]]
 const BAY = 1.33 # angle of the sheltered bay with the jetty
 const PATHS = [[Vector2(-7, 11), Vector2(4, 20), Vector2(9, 34), Vector2(13, 49)], [Vector2(-3, 10), Vector2(-16, -6), Vector2(-32, -20)], [Vector2(0, 8), Vector2(9, -14), Vector2(3, -38)]]
+const ISLAND = "res://models/island.glb"
+# waterline and cliff circles measured from island.glb
+const ISLAND_SHORE = [54.0, 54.5, 54.5, 54.5, 54.5, 54.5, 54.5, 54.0, 53.5, 52.5, 51.5, 50.5, 49.0, 49.0, 49.0, 50.5, 51.5, 52.0, 52.5, 53.0, 53.5, 54.0, 54.0, 54.0, 54.0, 54.0, 54.5, 54.0, 53.5, 53.5, 54.0, 54.0, 53.5, 53.0, 52.0, 52.0, 52.0, 52.0, 52.5, 53.0, 53.5, 54.0, 54.0, 53.5, 54.0, 54.5, 54.5, 54.0, 54.0, 54.0, 53.5, 53.0, 52.5, 52.5, 53.0, 53.5, 53.5, 53.0, 52.5, 52.5, 52.5, 53.0, 53.0, 53.5]
+const ISLAND_ROCKS = [[-56.3, -42.0, 1.8], [-57.0, -37.4, 2.2], [-55.8, -32.7, 2.5], [-56.3, 3.5, 2.1], [-57.2, 6.8, 2.7], [-58.3, 12.7, 2.7], [-56.5, 17.0, 2.5], [-58.1, 22.4, 2.7], [-57.2, 28.1, 2.8], [-56.7, 32.5, 2.5], [-56.9, 37.0, 3.0], [-56.2, 41.4, 1.2], [-52.2, -42.4, 2.4], [-52.1, -36.7, 3.1], [-52.5, -33.0, 2.9], [-52.1, -28.8, 2.8], [-52.5, 2.7, 2.6], [-52.4, 7.3, 2.7], [-52.2, 12.3, 2.7], [-54.2, 17.9, 2.5], [-52.2, 22.4, 2.5], [-52.5, 28.2, 3.2], [-52.3, 32.5, 2.6], [-52.7, 36.7, 3.0], [-53.2, 41.7, 1.7], [-49.6, -37.3, 2.1], [-49.1, -32.2, 2.6], [-49.4, -29.4, 0.5], [-48.9, 2.9, 2.9], [-48.9, 7.1, 2.8], [49.5, -36.4, 2.0], [49.3, -33.0, 2.5], [49.7, -21.7, 1.4], [49.7, -17.2, 2.1], [49.3, -12.0, 2.5], [49.5, -8.7, 0.7], [49.0, 23.6, 1.2], [48.4, 27.4, 2.2], [49.6, 31.3, 1.9], [53.4, -40.5, 1.6], [52.1, -37.2, 2.7], [52.1, -32.5, 2.6], [52.5, -27.8, 2.7], [52.4, -22.3, 2.4], [52.5, -17.2, 2.8], [52.0, -12.4, 2.9], [52.7, -7.6, 2.5], [52.3, 23.1, 2.3], [52.6, 28.2, 2.7], [52.6, 32.6, 2.6], [53.5, 36.8, 2.8], [56.9, -37.2, 2.7], [57.4, -32.9, 2.7], [56.7, -27.4, 2.6], [57.2, -22.0, 2.2], [57.3, -17.5, 2.5], [57.5, -12.4, 2.6], [56.5, -8.7, 1.9], [55.9, 28.0, 3.0], [56.5, 32.8, 2.8], [57.4, 37.7, 2.7], [56.5, 40.3, 1.2]]
 const BED = Vector2(-10.2, 5.0)
 const GRID = Vector3(-4.3, 1.2, 6)
 
@@ -67,6 +71,7 @@ var aim_port = -1
 var first_port = -1
 var tree_pan = Vector2.ZERO
 var hired = false
+var sparkle: ShaderMaterial
 var amps = {} # wire index -> [kW, true if flowing from its first end]
 var pulses: MultiMeshInstance3D
 var pulse_t = 0.0
@@ -98,8 +103,7 @@ var blocks = [] # [x, z, radius] solid outcrops
 
 ## Photo textures are downloaded by the build into res://assets. Falls back if missing.
 func photo(n: String, fallback: Texture2D = null) -> Texture2D:
-	var path = "res://assets/%s.jpg" % n
-	return load(path) if ResourceLoader.exists(path) else fallback
+	return fallback # anime style uses flat painted colours, not photos
 
 func apply_photo(m: StandardMaterial3D, n: String, tint: Color, size: float) -> void:
 	var t = photo(n + "_color")
@@ -122,6 +126,10 @@ func mat(c: Color, rough = 0.8, metal = 0.0) -> StandardMaterial3D:
 		m.albedo_color = c
 		m.roughness = rough
 		m.metallic = metal
+		m.diffuse_mode = BaseMaterial3D.DIFFUSE_TOON
+		m.specular_mode = BaseMaterial3D.SPECULAR_TOON
+		m.rim_enabled = true
+		m.rim = 0.3
 		var hex = c.to_html(false)
 		if hex in ["5d5a55", "46433f", "6e675c", "8c8478"]:
 			apply_photo(m, "rock", c.lightened(0.45), 2.5)
@@ -227,8 +235,48 @@ func build_world() -> void:
 	sky_ctl.grid_light = glow
 	sky_ctl.lantern = lamp
 	sky_ctl.day_length_sec = 240.0
-	sky_ctl.sky_mat = shader("res://shaders/sky.gdshader", {"noise": noise(blank, Color.WHITE, 0.012)})
+	var paint = Shader.new()
+	paint.code = """shader_type sky;
+uniform float day = 1.0;
+uniform float cloud = 0.2;
+uniform float cloud_time = 0.0;
+uniform sampler2D noise : repeat_enable;
+float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+void sky() {
+	float h = clamp(EYEDIR.y, 0.0, 1.0);
+	float dusk = clamp(1.0 - abs(day - 0.5) * 2.0, 0.0, 1.0);
+	vec3 top = mix(vec3(0.03, 0.02, 0.14), vec3(0.08, 0.38, 0.9), day);
+	vec3 low = mix(vec3(0.17, 0.09, 0.3), vec3(0.62, 0.86, 1.0), day);
+	low = mix(low, vec3(1.0, 0.52, 0.5), dusk);
+	vec3 col = mix(low, top, pow(h, 0.55));
+	col += step(0.994, hash(floor(EYEDIR * 160.0))) * (1.0 - day) * h;
+	vec2 uv = EYEDIR.xz / (h + 0.22) * 0.28 + vec2(cloud_time);
+	float n = texture(noise, uv).r * 0.7 + texture(noise, uv * 3.1).r * 0.3;
+	float edge = 0.64 - cloud * 0.2;
+	float puff = smoothstep(edge, edge + 0.015, n) * smoothstep(0.02, 0.14, EYEDIR.y);
+	float lit = smoothstep(edge + 0.07, edge + 0.085, n);
+	vec3 shade = mix(vec3(0.2, 0.14, 0.36), vec3(0.72, 0.8, 0.98), day);
+	vec3 white = mix(vec3(0.34, 0.27, 0.52), vec3(1.0, 0.98, 0.95), day);
+	col = mix(col, mix(shade, white, lit), puff);
+	if (LIGHT0_ENABLED) {
+		float d = max(dot(EYEDIR, LIGHT0_DIRECTION), 0.0);
+		col += LIGHT0_COLOR * LIGHT0_ENERGY * (smoothstep(0.9993, 0.9995, d) * 2.0 + pow(d, 20.0) * 0.25) * (1.0 - puff);
+	}
+	COLOR = col;
+}"""
+	var painted = ShaderMaterial.new()
+	painted.shader = paint
+	painted.set_shader_parameter("noise", noise(blank, Color.WHITE, 0.012))
+	sky_ctl.sky_mat = painted
 	add_child(sky_ctl)
+	var look = we.environment
+	look.adjustment_enabled = true
+	look.adjustment_saturation = 1.3
+	look.adjustment_contrast = 1.05
+	look.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	look.glow_enabled = true
+	look.glow_intensity = 0.6
+	look.glow_bloom = 0.08
 
 	# ground disc with painted grass patches
 	var st = SurfaceTool.new()
@@ -264,20 +312,25 @@ void fragment() {
 }"""
 	var gm = ShaderMaterial.new()
 	gm.shader = ground
-	gm.set_shader_parameter("soil", photo("soil_color", noise(Color("2b1d14"), Color("5a3f2b"), 0.05)))
-	gm.set_shader_parameter("grass", photo("grass_color", noise(Color("27401a"), Color("5c7a2c"), 0.08)))
+	gm.set_shader_parameter("soil", photo("soil_color", noise(Color("c99a66"), Color("e6c38a"), 0.02)))
+	gm.set_shader_parameter("grass", photo("grass_color", noise(Color("55b53f"), Color("93de50"), 0.02)))
 	gm.set_shader_parameter("soil_n", photo("soil_normal"))
 	gm.set_shader_parameter("grass_n", photo("grass_normal"))
 	gm.set_shader_parameter("noise", noise(blank, Color.WHITE))
-	mesh(st.commit(), gm, Vector3.ZERO)
+	var flat_ground = mesh(st.commit(), gm, Vector3.ZERO)
+	flat_ground.visible = not ResourceLoader.exists(ISLAND)
 	var sea = Shader.new()
 	sea.code = load("res://shaders/ocean.gdshader").code.replace("float d = length(wp.xz) - shore_radius;", "float a = atan(wp.z, wp.x); float b = atan(sin(a - 1.33), cos(a - 1.33)); float d = length(wp.xz) - (60.7 + 2.5 * sin(3.0 * a + 1.0) + 1.5 * sin(7.0 * a) - 10.0 * exp(-pow(b / 0.28, 2.0)));")
+	sea.code = sea.code.replace("vec3(0.04, 0.2, 0.22), vec3(0.01, 0.07, 0.1)", "vec3(0.1, 0.72, 0.72), vec3(0.03, 0.3, 0.62)").replace("vec3(0.25, 0.35, 0.42)", "vec3(0.7, 0.86, 1.0)")
+	if ResourceLoader.exists(ISLAND):
+		sea.code = load("res://shaders/ocean.gdshader").code.replace("uniform float shore_radius = 57.0;", "uniform float edge[64];").replace("float d = length(wp.xz) - shore_radius;", "float f = fract(atan(wp.z, wp.x) / 6.2831853) * 64.0; int i = int(f); float d = length(wp.xz) - mix(edge[i % 64], edge[(i + 1) % 64], fract(f));").replace("vec3(0.04, 0.2, 0.22), vec3(0.01, 0.07, 0.1)", "vec3(0.1, 0.72, 0.72), vec3(0.03, 0.3, 0.62)").replace("vec3(0.25, 0.35, 0.42)", "vec3(0.7, 0.86, 1.0)")
 	var water = ShaderMaterial.new()
 	water.shader = sea
+	water.set_shader_parameter("edge", PackedFloat32Array(ISLAND_SHORE))
 	water.set_shader_parameter("noise", noise(blank, Color.WHITE))
 	water.set_shader_parameter("wave_normal", noise(blank, Color.WHITE, 0.03, true))
 	var ocean = mesh(PlaneMesh.new(), water, Vector3(0, -0.5, 0))
-	var foliage = shader("res://shaders/foliage.gdshader")
+	var foliage = shader("res://shaders/foliage.gdshader", {"base_color": Color("3c9a3a"), "tip_color": Color("c4f26a")})
 	for x in range(-48, 49, 16):
 		for z in range(-48, 49, 16):
 			var g = Grass.new()
@@ -315,6 +368,7 @@ void fragment() {
 	for dx in [-6.2, -5.0]:
 		box(Vector3(0.08, 0.85, 0.7), Color("5a3b26"), Vector3(dx, 0.42, 4.4))
 	nature()
+	magic()
 	box(Vector3(0.3, 0.8, 0.6), Color("9aa0a4"), GRID)
 	board = Label3D.new()
 	board.position = Vector3(-4.35, 2.4, 6)
@@ -466,7 +520,19 @@ func spawn(it: Dictionary) -> void:
 	var dark = Color("23292f")
 	var steel = Color("aeb6bc")
 	var wood = Color("5a4330")
-	if it.k.ends_with("pole"):
+	if it.k.ends_with("pole") and ResourceLoader.exists("res://models/pole_mast.glb"):
+		# 'Electricity Pole' by Helindu, CC BY 4.0, simplified
+		root.add_child(load("res://models/pole_mast.glb").instantiate())
+		var levels = [] if it.k == "pole" else ([0.0] if it.k == "bigpole" else [0.0, -0.9])
+		for y in levels:
+			var arm = load("res://models/pole_arm.glb").instantiate()
+			arm.position.y = y
+			root.add_child(arm)
+			for x in [-0.65, 0.0, 0.65]:
+				cyl(0.06, 0.22, Color("7fc4cc"), Vector3(x, 2.94 + y, 0), root)
+		if levels.is_empty():
+			cyl(0.08, 0.2, Color("7fc4cc"), Vector3(0, 3.1, 0), root)
+	elif it.k.ends_with("pole"):
 		var p = cyl(0.14, 3.2, wood, Vector3(0, 1.6, 0), root)
 		p.mesh.top_radius = 0.09
 		var arms = [-0.65, 0.0, 0.65] if it.k == "bigpole" else [0.0]
@@ -503,9 +569,12 @@ func spawn(it: Dictionary) -> void:
 		var spin = windmill_model(root) if it.k == "turbine" else big_windmill(root)
 		data.rotor = spin if spin else turbine(root, it.k == "bigturbine")
 	elif it.k.ends_with("battery") and ResourceLoader.exists("res://models/%s.glb" % it.k):
-		root.add_child(load("res://models/%s.glb" % it.k).instantiate())
+		var cell = load("res://models/%s.glb" % it.k).instantiate()
+		if it.k == "bigbattery":
+			cell.position = Vector3(-1.6, 0, -0.55)
+		root.add_child(cell)
 		var l = Label3D.new()
-		l.position = Vector3(0, 1.45 if it.k == "bigbattery" else 0.9, 0.56)
+		l.position = Vector3(0, 1.45 if it.k == "bigbattery" else 0.9, 0.6 if it.k == "bigbattery" else 0.56)
 		l.pixel_size = 0.004
 		root.add_child(l)
 		data.label = l
@@ -540,6 +609,9 @@ func spawn(it: Dictionary) -> void:
 		l.pixel_size = 0.004
 		root.add_child(l)
 		data.label = l
+	elif it.k == "generator" and ResourceLoader.exists("res://models/generator.glb"):
+		# Old Fuel Generator by Rigdhi, CC BY-NC 4.0, simplified
+		root.add_child(load("res://models/generator.glb").instantiate())
 	elif it.k == "generator":
 		var red = Color("b8332a")
 		for z in [-0.45, 0.45]:
@@ -661,6 +733,10 @@ func rock_mesh(seed_no: int) -> ArrayMesh:
 
 ## Distance from the centre to the waterline in direction a.
 func shore(a: float) -> float:
+	if ResourceLoader.exists(ISLAND):
+		var f = fposmod(a / TAU, 1.0) * 64.0
+		var i = int(f)
+		return lerpf(ISLAND_SHORE[i % 64], ISLAND_SHORE[(i + 1) % 64], f - i)
 	var d = atan2(sin(a - BAY), cos(a - BAY))
 	return 61.0 + 2.5 * sin(3.0 * a + 1.0) + 1.5 * sin(7.0 * a) - 10.0 * exp(-pow(d / 0.28, 2.0))
 
@@ -703,7 +779,12 @@ func beach() -> void:
 func nature() -> void:
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 7
-	beach()
+	var custom = ResourceLoader.exists(ISLAND)
+	if custom:
+		add_child(load(ISLAND).instantiate())
+		blocks.append_array(ISLAND_ROCKS.duplicate(true))
+	else:
+		beach()
 	var rocks = [[], [], []]
 	for i in 90: # boulders along the shore
 		var a = rng.randf() * TAU
@@ -717,7 +798,7 @@ func nature() -> void:
 			var p = Vector3(c.x + rng.randf_range(-4, 4), rng.randf_range(0, 1.5), c.y + rng.randf_range(-4, 4))
 			var s = rng.randf_range(1.5, 3.5)
 			rocks[i % 3].append(Transform3D(Basis(Vector3.UP, rng.randf() * TAU).scaled(Vector3(s, s * rng.randf_range(0.7, 1.4), s)), p))
-	for arc in [[2.4, 3.9], [-0.6, 0.4]]: # tall cliffs on the west and east
+	for arc in ([] if custom else [[2.4, 3.9], [-0.6, 0.4]]): # tall cliffs on the west and east
 		var a = arc[0]
 		var k = 0
 		while a < arc[1]:
@@ -784,7 +865,12 @@ func nature() -> void:
 	trunk.height = 2.4
 	trunk.radial_segments = 7
 	scatter(trunk, Color("4e3524"), trunks)
-	scatter(rock_mesh(21), Color("2f5b27"), leaves)
+	var green = []
+	var pink = []
+	for i in leaves.size():
+		(pink if (i / 5) % 3 == 0 else green).append(leaves[i])
+	scatter(rock_mesh(21), Color("4fae45"), green)
+	scatter(rock_mesh(22), Color("ff9ec4"), pink)
 	var pier = Node3D.new() # wooden jetty
 	add_child(pier)
 	var out = Vector3(cos(BAY), 0, sin(BAY))
@@ -830,7 +916,7 @@ func sockets(id: int) -> int:
 	var k = item(id).k
 	if k.ends_with("battery"):
 		return 10
-	return 15 if k == "bigpole" else (8 if k == "pole" else 1)
+	return 30 if k == "sixpole" else 15 if k == "bigpole" else (8 if k == "pole" else 1)
 
 func used(id: int) -> int:
 	return cables.filter(func(c): return c[0] == id or c[1] == id).size()
@@ -856,12 +942,12 @@ func redraw() -> void:
 			var id = c[e]
 			var at = spot(id)
 			var it = item(id) if id >= 0 else null
-			if it and it.k == "bigpole":
+			if it and points(id) > 0:
 				var port = field(c, 3 + e, -1)
 				if port < 0:
-					port = taken.get(id, 0) % 3
+					port = taken.get(id, 0) % points(id)
 					taken[id] = taken.get(id, 0) + 1
-				at += Vector3((port - 1) * 0.65, 0, 0).rotated(Vector3.UP, it.get("rot", 0.0))
+				at += offset(id, port)
 			ends.append(at)
 		var pair = "%d:%d" % [min(c[0], c[1]), max(c[0], c[1])]
 		var same = pairs.get(pair, 0)
@@ -887,10 +973,22 @@ func redraw() -> void:
 func field(c: Array, i: int, d):
 	return c[i] if c.size() > i else d
 
+## Number of separate wire points a pole has.
+func points(id: int) -> int:
+	if id < 0:
+		return 0
+	var k = item(id).k
+	return 6 if k == "sixpole" else (3 if k == "bigpole" else 0)
+
+## Where one wire point sits: 0-2 on the top arm, 3-5 on the middle arm.
+func offset(id: int, port: int) -> Vector3:
+	var at = Vector3((port % 3 - 1) * 0.65, -0.9 if port >= 3 else 0.0, 0)
+	return at.rotated(Vector3.UP, item(id).get("rot", 0.0))
+
 func port_pos(id: int, port: int) -> Vector3:
 	var p = spot(id)
-	if id >= 0 and item(id).k == "bigpole":
-		p += Vector3((port - 1) * 0.65, 0, 0).rotated(Vector3.UP, item(id).get("rot", 0.0))
+	if points(id) > 0:
+		p += offset(id, port)
 	return p
 
 func port_used(id: int, port: int) -> int:
@@ -901,10 +999,10 @@ func port_used(id: int, port: int) -> int:
 	return n
 
 func free_port(id: int) -> int:
-	if id < 0 or item(id).k != "bigpole":
+	if points(id) == 0:
 		return -1
 	var best = 0
-	for p in 3:
+	for p in points(id):
 		if port_used(id, p) < port_used(id, best):
 			best = p
 	return best
@@ -912,8 +1010,8 @@ func free_port(id: int) -> int:
 func markers() -> void:
 	ports = []
 	for id in [-1, -2] + items.map(func(i): return i.id):
-		var big = id >= 0 and item(id).k == "bigpole"
-		for p in (3 if big else 1):
+		var big = points(id) > 0
+		for p in (points(id) if big else 1):
 			var at = port_pos(id, p if big else 1) + Vector3(0, 0.3, 0)
 			ports.append([at, id, p if big else -1])
 			if mode != "cable":
@@ -1024,7 +1122,7 @@ func start_place(k: String) -> void:
 func deliver(it: Dictionary) -> void:
 	var root: Node3D = nodes[it.id].root
 	var ground = root.position.y
-	var heights = {"turbine": 10.5, "bigturbine": 24.0, "pole": 4.2, "bigpole": 4.2}
+	var heights = {"turbine": 10.5, "bigturbine": 24.0, "pole": 4.2, "bigpole": 4.2, "sixpole": 4.2}
 	var top = heights.get(it.k, 3.2)
 	var drone = Node3D.new()
 	drone.position = Vector3(0, top, 0)
@@ -1375,7 +1473,7 @@ func rebuild() -> void:
 		i = 0
 		if tab == "shop":
 			for k in SHOP:
-				button("buy:" + k, "%s  $%d" % [NAMES[k], SHOP[k][0]], left + (i % 2) * 405, 215 + (i / 2) * 80, 395, 72)
+				button("buy:" + k, "%s  $%d" % [NAMES[k], SHOP[k][0]], left + (i % 2) * 405, 215 + (i / 2) * 66, 395, 60)
 				i += 1
 			for t in 3:
 				button("roll:%d" % t, "%s 50 m $%d" % [CABLES[t][0], CABLES[t][2]], left + t * 201, 615, 195, 70)
@@ -1681,7 +1779,7 @@ func _process(delta: float) -> void:
 	for it in items:
 		var before = gen
 		var boost = (1.0 + 0.4 * (it.lvl - 1)) * (1.0 + 0.15 * bonus(it, "out"))
-		var care = (1.0 - 0.2 * bonus(it, "care")) * [0.5, 1.0, 1.4][diff]
+		var care = (1.0 - 0.2 * bonus(it, "care")) * [0.6, 1.4, 2.0][diff]
 		var on = live.has(it.id)
 		if it.k == "solar":
 			it.dirt = minf(1.0, it.dirt + dh * care * (0.004 if "solar2" in skills else 0.014))
@@ -1719,7 +1817,7 @@ func _process(delta: float) -> void:
 		elif outside >= 20.0:
 			it["start"] = it.get("start", 0.0) + dh * 0.5
 
-	if cables.size() > 2 and randf() < dh * [0.0, 1.0, 2.0][diff] * (0.03 if "tough1" in skills else 0.06):
+	if cables.size() > 2 and randf() < dh * [0.0, 1.5, 3.0][diff] * (0.03 if "tough1" in skills else 0.06):
 		var pick = randi_range(1, cables.size() - 1)
 		var c = cables[pick]
 		while c.size() < 6:
@@ -1771,7 +1869,7 @@ func _process(delta: float) -> void:
 	store = 0.0
 	for c in cells:
 		store += c.charge
-	money += supply * dh * 0.35 * [1.7, 1.0, 0.75][diff] * (1.15 if "pay1" in skills else 1.0) * (1.15 if "pay2" in skills else 1.0)
+	money += supply * dh * 0.35 * [1.5, 0.8, 0.55][diff] * (1.15 if "pay1" in skills else 1.0) * (1.15 if "pay2" in skills else 1.0)
 	if supply >= need - 0.01:
 		streak += dh
 		if streak >= 24.0:
@@ -1782,6 +1880,11 @@ func _process(delta: float) -> void:
 			chirp(1200.0, 0.8)
 			save_game()
 	else:
+		if streak >= 1.0 and diff > 0:
+			var fine = minf(money, need * 0.5 * diff)
+			money -= fine
+			note = "Power cut! The city fined you $%d." % int(fine)
+			chirp(140.0, 0.5)
 		streak = 0.0
 
 	for it in items:
@@ -1857,6 +1960,7 @@ func feedback(delta: float, supply: float, need: float, dh: float) -> void:
 	if tick >= 1.0:
 		tick = 0.0
 		check_goals()
+		sparkle.set_shader_parameter("night", 1.0 - sky_ctl.day)
 		history.append(Vector2(supply, need))
 		if history.size() > 60:
 			history.pop_front()
@@ -1940,6 +2044,45 @@ func aim_panel(it: Dictionary, delta: float) -> void:
 			want = Vector3(sun_dir.x, maxf(sun_dir.y, 0.55), sun_dir.z).normalized()
 	var turn = Basis(Quaternion(Vector3.UP, want))
 	panel.basis = panel.basis.orthonormalized().slerp(turn, minf(1.0, delta * 0.6 * lv))
+
+func magic() -> void:
+	var glow = Shader.new()
+	glow.code = """shader_type spatial;
+render_mode unshaded, cull_disabled, blend_mix, depth_draw_never;
+uniform float night = 0.0;
+varying float seed;
+void vertex() {
+	seed = fract(float(INSTANCE_ID) * 0.6180339);
+	vec3 p = MODEL_MATRIX[3].xyz;
+	float t = TIME * (0.15 + seed * 0.2) + seed * 40.0;
+	vec3 move = vec3(sin(t * 2.0 + seed * 9.0), mix(-fract(t * 0.2) * 3.0 + 1.5, sin(t * 3.0) * 0.4, night), cos(t * 1.6)) * 1.2;
+	float size = mix(1.0, 0.7 + 0.5 * sin(TIME * 3.0 + seed * 30.0), night);
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(vec4(INV_VIEW_MATRIX[0].xyz, 0.0), vec4(INV_VIEW_MATRIX[1].xyz, 0.0), vec4(INV_VIEW_MATRIX[2].xyz, 0.0), vec4(p + move, 1.0));
+	VERTEX *= size;
+}
+void fragment() {
+	float d = length((UV - 0.5) * vec2(1.0, mix(1.7, 1.0, night)));
+	vec3 col = mix(vec3(1.0, 0.62, 0.78), vec3(1.0, 0.95, 0.4), night);
+	ALBEDO = col * (1.0 + night * 1.5);
+	ALPHA = mix(step(d, 0.42), smoothstep(0.5, 0.05, d), night);
+}"""
+	sparkle = ShaderMaterial.new()
+	sparkle.shader = glow
+	var quad = QuadMesh.new()
+	quad.size = Vector2(0.13, 0.13)
+	var mm = MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = quad
+	mm.instance_count = 260
+	for i in 260:
+		var r = sqrt(randf()) * 45.0
+		var a = randf() * TAU
+		mm.set_instance_transform(i, Transform3D(Basis(), Vector3(cos(a) * r, randf_range(0.5, 4.0), sin(a) * r)))
+	var cloud_of = MultiMeshInstance3D.new()
+	cloud_of.multimesh = mm
+	cloud_of.material_override = sparkle
+	cloud_of.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(cloud_of)
 
 func check_goals() -> void:
 	var on = items.filter(func(i): return live.has(i.id) and not i.k.ends_with("pole")).size()
@@ -2047,6 +2190,13 @@ func selftest() -> void:
 	press("hire", 0)
 	hired = true
 	press("type", 0)
+	start_place("sixpole")
+	cam.position = Vector3(-20, 1.7, -20)
+	place()
+	if mode == "place":
+		end_place()
+	mode = "cable"
+	redraw()
 	press("diff:1", 0)
 	mode = "phone"
 	press("tab:skills", 0)
