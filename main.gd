@@ -381,6 +381,33 @@ func turbine(root: Node3D, big: bool) -> Node3D:
 	bake(rotor)
 	return rotor
 
+## "Windmill" by Ahmed Ishaq Alizai (HardWireStudio), CC BY 4.0. Returns the part that spins.
+func windmill_model(root: Node3D) -> Node3D:
+	var path = "res://models/turbine.glb"
+	if not ResourceLoader.exists(path):
+		return null
+	var model: Node3D = load(path).instantiate()
+	var fan = model.find_child("Fan", true, false)
+	if fan == null:
+		model.free()
+		return null
+	# move the wheel onto a pivot at its centre so it can turn
+	var offset: Transform3D = fan.transform
+	var up = fan.get_parent()
+	while up != model:
+		offset = up.transform * offset
+		up = up.get_parent()
+	var pivot = Node3D.new()
+	pivot.position = Vector3(0, 134.4, 8)
+	model.add_child(pivot)
+	fan.get_parent().remove_child(fan)
+	fan.owner = null
+	pivot.add_child(fan)
+	fan.transform = pivot.transform.affine_inverse() * offset
+	model.scale = Vector3.ONE * 0.053
+	root.add_child(model)
+	return pivot
+
 func spawn(it: Dictionary) -> void:
 	var root = Node3D.new()
 	root.position = Vector3(it.x, 0, it.z)
@@ -419,7 +446,8 @@ func spawn(it: Dictionary) -> void:
 		bake(data.panel)
 		Wash.set_dirt(data.panel, it.dirt)
 	elif it.k.ends_with("turbine"):
-		data.rotor = turbine(root, it.k == "bigturbine")
+		var spin = windmill_model(root) if it.k == "turbine" else null
+		data.rotor = spin if spin else turbine(root, it.k == "bigturbine")
 	elif it.k.ends_with("battery") and ResourceLoader.exists("res://models/%s.glb" % it.k):
 		root.add_child(load("res://models/%s.glb" % it.k).instantiate())
 		var l = Label3D.new()
@@ -1315,7 +1343,7 @@ func rebuild() -> void:
 			button("tab:help", "HOW TO PLAY", left, 500, 800, 80)
 			button("reset", "TAP AGAIN TO ERASE" if confirm_reset else "NEW GAME", left, 600, 800, 80)
 		elif tab == "help":
-			button("none", "1. Hold PEDAL at the bicycle to earn money.\n2. PHONE > Shop, buy a machine. ROTATE, then PLACE.\n3. CABLE: tap one green O, then another.\n4. Power must reach the grid box on the house.\n5. Supply the city for 24 h without a break.\n6. Wash, repair and refuel. Orange wire = broken.\n7. Easy mode has no broken wires.", left, 215, 800, 420)
+			button("none", "1. Hold PEDAL at the bicycle to earn money.\n2. PHONE > Shop, buy a machine. ROTATE, then PLACE.\n3. CABLE: tap one green O, then another.\n4. Power must reach the grid box on the house.\n5. Supply the city for 24 h without a break.\n6. Wash, repair and refuel. Orange wire = broken.\n7. Easy mode has no broken wires.\n\nModel: "Windmill" by Ahmed Ishaq Alizai (HardWireStudio),\nsketchfab.com, CC BY 4.0. Resized for this game.", left, 215, 800, 420)
 		else:
 			graph(left, 540)
 			var count = 0
